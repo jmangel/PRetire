@@ -142,7 +142,18 @@ As built: the code is in `src/resultSummary.ts`, and `RESULTS_VERSION` is in
   "89% · already retired" or "89% · retire 2045", with an "out of date" badge
   when it is. A scenario without one says "Not run".
 
-#### C2. The grid
+#### C2. The grid (built)
+
+As built: `src/components/CompareGrid.tsx`, opened with a List / Compare
+switch in the library. The library's filter chips pin the grid, and Columns
+can be "Nothing" for one column. A cell with several scenarios opens a list
+inside the cell, each with Load or Run (a popup would be clipped by the
+grid's scrolling box). A cell's shade follows the best result in it,
+in five steps (under 78%, 78–83%, 84–89%, 90–94%, 95% and up). Summaries now
+keep the run's first simulated year (`startYear`); one from an earlier year
+says "From 2026" with the hint below. One saved before the year was kept
+reads its year from the fingerprint instead. One from an older calculation
+says the calculation changed. An empty cell shows "—" until C3.
 
 - Pick a dimension for rows and one for columns; pin the others with the
   filter chips.
