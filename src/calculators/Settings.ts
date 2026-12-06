@@ -33,6 +33,13 @@ export type LifeEventDate = { kind: 'retirement' } | { kind: 'date'; date: strin
  */
 export type Milestone = { id: string; name: string; date: string };
 
+/** A milestone's name as the app shows it. */
+export const milestoneName = (name: string) => name.trim() || 'Unnamed milestone';
+
+/** Sorts milestones by date (YYYY-MM-DD, so as text). Equal dates keep their order. */
+export const byMilestoneDate = (a: { date: string }, b: { date: string }) =>
+  a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+
 /** A milestone's date, or '' when there's no milestone with this id. */
 export const milestoneDate = (milestones: Milestone[], id: string) =>
   milestones.find((milestone) => milestone.id === id)?.date ?? '';

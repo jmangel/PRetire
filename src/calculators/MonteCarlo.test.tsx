@@ -225,6 +225,17 @@ describe('run', () => {
     expect(response.readyLine?.plannedRetirement).toBeUndefined();
   });
 
+  test('returns the named milestones for the chart', async () => {
+    const formData = planFormData({ mode: 'ready' });
+    formData.append('milestones[][name]', 'Kids start college');
+    formData.append('milestones[][date]', `${startYearForRun + 3}-09-01`);
+    const response = await run(formData);
+
+    expect(response.milestones).toEqual([
+      { name: 'Kids start college', date: `${startYearForRun + 3}-09-01`, year: startYearForRun + 3 },
+    ]);
+  });
+
   test('"No later than" before the plan starts runs as already retired', async () => {
     const response = await run(planFormData({ mode: 'ready', noLaterThan: `${startYearForRun - 2}-03-01` }));
 

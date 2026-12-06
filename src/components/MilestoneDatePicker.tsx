@@ -1,6 +1,6 @@
 import { Form } from 'react-bootstrap';
 import { formatPlannedDate } from '../formatDate';
-import { Milestone, milestoneDate } from '../calculators/Settings';
+import { Milestone, milestoneDate, milestoneName } from '../calculators/Settings';
 
 /*
  * One picker for every date field that can point to a milestone instead of
@@ -46,7 +46,7 @@ const formatDate = (date: string) => {
 
 /** A milestone as the pickers list it: its name, and its date if it has one. */
 export const milestoneLabel = ({ name, date }: Milestone) => {
-  const shown = name.trim() || 'Unnamed milestone';
+  const shown = milestoneName(name);
   // Without a date, a row on it gets no date: say so.
   return `${shown} (${date ? formatDate(date) : 'no date yet'})`;
 };

@@ -8,6 +8,7 @@ import { FetcherWithComponents } from "react-router-dom";
 import { MonteCarloResponse } from "../calculators/MonteCarlo";
 import { moneyLasts } from "../calculators/PlanInputs";
 import { wholePercent } from "../resultSummary";
+import { byMilestoneDate, milestoneName } from "../calculators/Settings";
 import { forcedCause, readyFutures, readyLineAt, readyOutcomes, readyYearHistogram, summarizeReadyYears } from "../calculators/ReadyLine";
 
 /** How long the slider must be still before a slow chart redraws. */
@@ -165,12 +166,12 @@ const MonteCarloResultsCard = ({
   // Every milestone on the chart, by date: on a phone, some lines have no room for a label.
   const chartMilestones = (response.milestones ?? [])
     .filter(({ year }) => year >= response.startYear && year <= response.endYear)
-    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    .sort(byMilestoneDate);
   const markerNote = [
     readyRange && 'The shaded years are where the middle half of these futures are ready.',
     chartMilestones.length > 0 &&
       `Purple dotted lines are your milestones: ${chartMilestones
-        .map(({ name, year }) => `${name.trim() || 'Unnamed milestone'} (${year})`)
+        .map(({ name, year }) => `${milestoneName(name)} (${year})`)
         .join(', ')}.`,
   ]
     .filter(Boolean)

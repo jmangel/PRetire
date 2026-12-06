@@ -141,6 +141,21 @@ describe('MonteCarloResultsCard', () => {
     ).toBeInTheDocument();
   });
 
+  test('a fixed date with a milestone on the chart names only the milestone lines', () => {
+    const data = simulatePlan(plan('date'));
+    render(<CardWithSuccessRate data={{ ...data, milestones: [{ name: ' ', date: `${startYear + 2}-01-01`, year: startYear + 2 }] }} />);
+    expect(
+      screen.getByText(`Purple dotted lines are your milestones: Unnamed milestone (${startYear + 2}).`)
+    ).toBeInTheDocument();
+  });
+
+  test('retiring when ready with no milestones names only the shaded years', () => {
+    renderCard('ready');
+    expect(
+      screen.getByText('The shaded years are where the middle half of these futures are ready.')
+    ).toBeInTheDocument();
+  });
+
   test('a fixed date has no shaded years, and milestones off the chart get no note', () => {
     const data = simulatePlan(plan('date'));
     render(<CardWithSuccessRate data={{ ...data, milestones: [{ name: 'Too late', date: `${startYear + 100}-01-01`, year: startYear + 100 }] }} />);

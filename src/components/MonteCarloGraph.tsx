@@ -11,6 +11,8 @@ import {
 } from "recharts";
 import { MonteCarloResult } from "../calculators/PlanInputs";
 import { ChartMilestone } from "../calculators/MonteCarlo";
+import { byMilestoneDate, milestoneName } from "../calculators/Settings";
+import { PaddedYears, RectProps } from "./ReadyYearsChart";
 import { useMemo } from "react";
 import { axisDollarFormatter, compactDollarFormatter } from "./MonteCarloForm";
 import { CHART_CONTAINER_WIDTH, CHART_SIDE_MARGINS, CHART_Y_AXIS_WIDTH, plotWidth } from "./chartLayout";
@@ -245,8 +247,6 @@ const LABEL_OFFSET = 4;
 const MILESTONE_LABEL_ROWS = 4;
 const LABEL_ROW_HEIGHT = 16;
 const MILESTONE_COLOR = '#6f42c1';
-// The shaded ready years, as on the ready-year bars.
-const READY_RANGE_COLOR = '#6c757d';
 
 export type MilestoneMarker = {
   year: number;
@@ -277,9 +277,9 @@ export const milestoneMarkers = (
   const namesByYear = new Map<number, string[]>();
   milestones
     .filter(({ year }) => shown.has(year))
-    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+    .sort(byMilestoneDate)
     .forEach(({ name, year }) => {
-      namesByYear.set(year, [...(namesByYear.get(year) ?? []), name.trim() || 'Unnamed milestone']);
+      namesByYear.set(year, [...(namesByYear.get(year) ?? []), milestoneName(name)]);
     });
 
   const plotLeft = CHART_SIDE_MARGINS.left + CHART_Y_AXIS_WIDTH;
@@ -328,24 +328,6 @@ const MilestoneLabel = ({
       {marker.text}
     </text>
   ) : null;
-
-type RectProps = { x?: number; y?: number; width?: number; height?: number };
-
-/**
- * The shaded ready years, widened by half a year on each side as on the
- * ready-year bars: on a point scale, a single year would have no width.
- */
-const PaddedYears = ({ x = 0, y = 0, width = 0, height = 0, step }: RectProps & { step: number }) => (
-  <rect
-    className="balance-ready-years"
-    x={x - step / 2}
-    y={y}
-    width={width + step}
-    height={height}
-    fill={READY_RANGE_COLOR}
-    fillOpacity={0.12}
-  />
-);
 
 /** Gives the chart inside it the size ResponsiveContainer passes in. */
 const Sized = ({ width = 0, height = 0, chart }: { width?: number; height?: number; chart: (width: number, height: number) => JSX.Element }) =>
@@ -666,7 +648,8 @@ const MonteCarloGraph = (props: { results: MonteCarloResult[], deterministicResu
               <ReferenceArea
                 x1={readyRange![0]}
                 x2={readyRange![1]}
-                shape={(shapeProps: RectProps) => <PaddedYears {...shapeProps} step={step} />}
+                // Drawn as on the ready-year bars, so a single year has a width too.
+            shape={(shapeProps: RectProps) => <PaddedYears {...shapeProps} step={step} className="balance-ready-years" />}
               />
             )}
             <Tooltip content={tooltip} />
