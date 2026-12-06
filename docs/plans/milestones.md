@@ -20,12 +20,12 @@ named milestones (for example, "Alex retires" or "Kids start college") let
 two rows share one date. When you change the milestone, all the rows that use
 it change too.
 
-This plan changes the engine only in two small items (see "Engine"): the
-"No later than" date, and the cause of each forced retirement. The ready
-line, the per-future retirement and the forced retirement stay as they are
-(see `retire-when-ready.md`). Most of this plan changes the form, the
-settings file and the words on the screen. The golden tests (`src/calculators/Golden.test.ts`)
-must show that the results of all saved plans do not change.
+This plan changes the engine in one small item (see "Engine"): the cause of
+each forced retirement. The ready line, the per-future retirement and the
+forced retirement stay as they are (see `retire-when-ready.md`). Most of
+this plan changes the form, the settings file and the words on the screen.
+The golden tests (`src/calculators/Golden.test.ts`) must show that the
+results of all saved plans do not change.
 
 Phases are not part of this plan. We examined a model where each "phase" of
 life holds a full copy of the settings. A floating retirement date changes
@@ -173,12 +173,23 @@ Files: `src/calculators/MonteCarlo.tsx` (`parsePlanInputs`),
   do not occur. The new "Already retired" golden scenario must do this (see
   "Testing"). Do not use the first day of the plan: then life events at
   Retirement occur in the first year.
-- **No later than**: `workEnd` becomes the earlier of `noLaterThan` and
-  `workIncomeEndDate(jobs)`. With a blank `noLaterThan`, the results do not
-  change.
-- **Cause of a forced retirement**: each future's outcome records why it was
-  forced to retire: "No later than", or all work income ended. The results
-  summary uses this (see "Results").
+- **No later than**: the parser applies it to all income that ends at
+  Retirement, with `endingBy(job, noLaterThan)`, as if each row also had "or
+  on this date if sooner". The engine does not change for this.
+  - Do not only change `workEnd` (the forced date). A forced retirement sets
+    the retirement year, but it does not stop work income: today it does not
+    have to, because the forced date is the date when all work income stops.
+    If only `workEnd` changes, a future forced out by "No later than" keeps
+    its salary after that date.
+  - With `endingBy`, `workIncomeEndDate`, the calendar, `retiresBeforeStart`
+    and the ready line all use the date. A "No later than" date before the
+    plan starts then gives no ready line, the same as "Already retired".
+  - With a blank `noLaterThan`, the results do not change.
+- **Cause of a forced retirement**: the results summary says why futures
+  were forced to retire: "No later than", or all work income ended. Because
+  the parser applies "No later than" to the jobs, the engine cannot see it.
+  Thus, keep `noLaterThan` in `ReadyLineData`: the cause is "No later than"
+  when `workEnd` is on that date. The summary uses this (see "Results").
 
 ## Form
 
@@ -224,7 +235,10 @@ Files: `src/components/MonteCarloResultsCard.tsx`, `ReadyLineSummary.tsx`.
 
 ## Testing
 
-- The golden tests must pass with no change to `golden/expected/`. Update
+- The golden tests must pass with no change to the values in
+  `golden/expected/`. A new field in the results (for example the cause of a
+  forced retirement) adds lines to the expected files, as `notReadyByEnd`
+  did. Examine the diff: it must only add lines. Update
   the form data helper in `Golden.test.ts` to the new form fields. Keep the
   scenario files as they are (version 1): they also test the migration.
 - The form data helper is a copy of what the form submits. The golden tests
@@ -233,9 +247,10 @@ Files: `src/components/MonteCarloResultsCard.tsx`, `ReadyLineSummary.tsx`.
   If you do not, a change to the form and the helper together is not
   tested.
 - Add golden scenarios in version 2 format: "Already retired", "No later
-  than", and income with "A date" that pays after retirement. The "Already
-  retired" scenario must have a life event at Retirement with a balance
-  change. Its expected results must show that the balance does not change.
+  than" with income that has no end date, and income with "A date" that
+  pays after retirement. The "Already retired" scenario must have a life
+  event at Retirement with a balance change. Its expected results must show
+  that the balance does not change.
 - Unit tests for the migration table, the date picker and the Retirement
   fields, next to the code they test.
 - Browser check of the new fields at phone width.
