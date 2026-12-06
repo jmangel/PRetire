@@ -33,7 +33,8 @@ export const downloadJson = (fileName: string, data: unknown) => {
 /** One sentence saying what restoring a backup did, leaving out what didn't happen. */
 const describeRestore = (
   { added, updated, keptNewer, unchanged, renamed }: Omit<RestoreResult<unknown>, 'saved'>,
-  fileName: string
+  fileName: string,
+  leftOut: number
 ) => {
   const scenarios = (n: number) => `${n} scenario${n === 1 ? '' : 's'}`;
   const parts = [
@@ -41,6 +42,7 @@ const describeRestore = (
     updated > 0 && `updated ${scenarios(updated)} with newer copies`,
     keptNewer > 0 && `kept ${scenarios(keptNewer)} saved here because ${keptNewer === 1 ? 'it was' : 'they were'} newer than the backup`,
     renamed > 0 && `added "(restored)" to ${renamed === 1 ? 'one name' : `${renamed} names`} another scenario already had`,
+    leftOut > 0 && `left out ${scenarios(leftOut)} that ${leftOut === 1 ? "isn't" : "aren't"} valid`,
   ].filter(Boolean);
   if (parts.length > 0) return `From ${fileName}: ${parts.join('; ')}.`;
   return unchanged > 0
@@ -317,7 +319,8 @@ export const useSavedScenarios = <Settings,>(
     }
   };
 
-  const restore = (restored: Array<SavedScenario<Settings>>, fileName: string) => {
+  /** Restores a backup's scenarios; `leftOut` counts those it had that weren't valid. */
+  const restore = (restored: Array<SavedScenario<Settings>>, fileName: string, leftOut = 0) => {
     let result: RestoreResult<Settings> | undefined;
     let replacedPicked: string | undefined;
     setNotice(null);
@@ -334,7 +337,7 @@ export const useSavedScenarios = <Settings,>(
     if (!stored || !result) return;
     if (replacedPicked) setSelectedId(null);
     form.showMessage(
-      describeRestore(result, fileName) +
+      describeRestore(result, fileName, leftOut) +
         (replacedPicked
           ? ` The backup had a newer copy of "${replacedPicked}", so it's no longer picked; pick it again to load the restored settings.`
           : '')

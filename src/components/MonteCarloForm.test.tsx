@@ -269,6 +269,60 @@ describe('MonteCarloForm settings export and import', () => {
   });
 
 
+  test('a settings file with an item of the wrong shape is refused, says what is wrong, and changes nothing', async () => {
+    const readExport = captureExport();
+    const { form, all } = renderForm();
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+    fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '55555' } });
+
+    // A milestone that is null used to blank the page.
+    importSettings(form, { ...settings, milestones: [null], jobs: [{ ...settings.jobs[0], postTaxAnnualIncome: '42000' }] });
+    await screen.findByText('Unable to import settings from scenario.json: Milestone 1: should be an object.');
+    expect(all('postTaxAnnualIncome')[0].value).toBe('55555');
+
+    importSettings(form, { ...settings, jobs: [{ ...settings.jobs[0], end: { kind: 'date', date: 2030 } }] });
+    await screen.findByText('Unable to import settings from scenario.json: Income 1: "end.date" should be text.');
+    expect(all('postTaxAnnualIncome')[0].value).toBe('55555');
+  });
+
+  test('a backup leaves out scenarios that are not valid, including settings of the wrong shape, and says how many', async () => {
+    const readExport = captureExport();
+    const { form } = renderForm();
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+    const scenario = (id: string, scenarioSettings: object) => ({
+      id, name: id, savedAt: '2026-12-01T00:00:00.000Z', tags: { dimensions: {}, labels: [] }, settings: scenarioSettings,
+    });
+
+    importSettings(form, {
+      pretireScenariosBackup: 1,
+      scenarios: [
+        scenario('Good', settings),
+        scenario('Null income', { ...settings, jobs: [null] }),
+        scenario('Numbers', { ...settings, startingBalance: 1000000 }),
+        { ...scenario('No name', settings), name: undefined },
+      ],
+    });
+    await screen.findByText(/From scenario\.json: added 1 scenario; left out 3 scenarios that aren't valid\./);
+    const stored = JSON.parse(window.localStorage.getItem(STORAGE_KEY) as string);
+    expect(stored.scenarios.map((saved: { name: string }) => saved.name)).toEqual(['Good']);
+  });
+
+  test('scenarios already saved in this browser load as before, even ones the import check would refuse', () => {
+    // Settings saved before the check, with a number where text belongs.
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      scenarios: [{ id: 'old', name: 'Old', savedAt: '2026-01-01T00:00:00.000Z', settings: {
+        version: 2, startingBalance: 500000, monthlyExpenses: '-3000', endYear: '2090',
+        retirement: { mode: 'ready', confidence: '90', date: '', noLaterThan: '' },
+        milestones: [], jobs: [], life_events: [],
+        inflation: { averageAnnualReturnPercentage: '2.9', standardDeviationPercentage: '1.1' }, asset_classes: [],
+      } }],
+    }));
+    renderForm();
+    expect(within(screen.getByLabelText('Saved scenarios')).getByRole('option', { name: 'Old' })).toBeInTheDocument();
+  });
+
   test('a backup keeps out scenarios of a version this app does not know, or without retirement', async () => {
     const readExport = captureExport();
     const { form } = renderForm();

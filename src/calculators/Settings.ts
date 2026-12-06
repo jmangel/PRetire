@@ -279,3 +279,117 @@ const toVersion2 = (settings: SettingsVersion1): MonteCarloSettings => {
     })),
   };
 };
+
+/*
+ * Checking a file's shape. Files can be edited by hand, and a value of the
+ * wrong type (a date written as a number, an income that's null) can break
+ * the form or the results. Missing fields are allowed, as files from earlier
+ * versions lack some, and the form fills them in.
+ */
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** The first field of `item` that has the wrong type, as "field should be …", or null. */
+const fieldProblem = (
+  item: Record<string, unknown>,
+  text: string[],
+  { switches = [] as string[], required = [] as string[] } = {}
+): string | null => {
+  for (const field of required) {
+    if (item[field] === undefined) return `"${field}" is missing`;
+  }
+  for (const field of text) {
+    if (item[field] !== undefined && typeof item[field] !== 'string') return `"${field}" should be text`;
+  }
+  // Switches are saved as true/false; text is allowed too, as some older files have it.
+  for (const field of switches) {
+    const value = item[field];
+    if (value !== undefined && typeof value !== 'boolean' && typeof value !== 'string') {
+      return `"${field}" should be true or false`;
+    }
+  }
+  return null;
+};
+
+/** A problem inside a part of the file, named by that part ("Retirement: …"). */
+const within = (part: string, problem: string | null) => (problem ? `${part}: ${problem}` : null);
+
+/** Each item of a list, checked with `check`; the first problem names the item ("Income 2: …"). */
+const listProblem = (
+  list: unknown,
+  label: string,
+  check: (item: Record<string, unknown>) => string | null,
+  { optional = false } = {}
+): string | null => {
+  if (list === undefined && optional) return null;
+  if (!Array.isArray(list)) return `${label} should be a list`;
+  for (let index = 0; index < list.length; index++) {
+    const item = list[index];
+    const problem = isObject(item) ? check(item) : 'should be an object';
+    if (problem) return `${label} ${index + 1}: ${problem}`;
+  }
+  return null;
+};
+
+/** A dated choice ("end" or "on"): one of `kinds`, with its date or milestone id as text. */
+const choiceProblem = (value: unknown, name: string, kinds: string[]): string | null => {
+  if (value === undefined) return null;
+  if (!isObject(value) || typeof value.kind !== 'string' || !kinds.includes(value.kind)) {
+    return `"${name}" should be one of: ${kinds.join(', ')}`;
+  }
+  if (value.kind === 'milestone') return typeof value.id === 'string' ? null : `"${name}.id" should be text`;
+  if (value.date !== undefined && typeof value.date !== 'string') return `"${name}.date" should be text`;
+  return null;
+};
+
+const JOB_TEXT = Object.entries(JOB_FIELDS).filter(([, type]) => type !== 'boolean').map(([field]) => field);
+const JOB_SWITCHES = Object.entries(JOB_FIELDS).filter(([, type]) => type === 'boolean').map(([field]) => field);
+
+/**
+ * What's wrong with a settings file, in words the import message can show,
+ * or null when migrateSettings and the form can read it.
+ */
+export const settingsProblem = (settings: unknown): string | null => {
+  if (!isObject(settings)) return 'it is not a settings file';
+  if (!hasKnownSettingsVersion(settings)) return 'it is from a newer version of PRetire';
+  const current = settings.version === SETTINGS_VERSION;
+  const problem =
+    fieldProblem(settings, ['startingBalance', 'monthlyExpenses', 'endYear']) ??
+    // Version 2 files are read as they are, so they must have retirement.
+    // (Version 1 files without it get one from migrateSettings.)
+    (settings.retirement === undefined && !current
+      ? null
+      : isObject(settings.retirement)
+        ? within('Retirement', fieldProblem(settings.retirement, ['mode', 'confidence', 'date', 'noLaterThan']))
+        : '"retirement" should be an object') ??
+    (current
+      ? listProblem(settings.milestones, 'Milestone', (m) => fieldProblem(m, ['id', 'name', 'date'], { required: ['id', 'name', 'date'] }), {
+          optional: true,
+        })
+      : null) ??
+    listProblem(settings.jobs, 'Income', (job) =>
+      current
+        ? fieldProblem(job, JOB_TEXT, { switches: JOB_SWITCHES }) ??
+          choiceProblem(job.end, 'end', ['retirement', 'date', 'never', 'milestone'])
+        : fieldProblem(job, [...JOB_TEXT, 'endDate', 'atRetirement'], { switches: JOB_SWITCHES })
+    ) ??
+    listProblem(settings.life_events, 'Life event', (event) =>
+      current
+        ? fieldProblem(event, ['name', 'balanceChange', 'monthlyExpensesChange']) ??
+          choiceProblem(event.on, 'on', ['retirement', 'date', 'milestone'])
+        : fieldProblem(event, ['name', 'date', 'balanceChange', 'monthlyExpensesChange'], { switches: ['atRetirement'] })
+    ) ??
+    (isObject(settings.inflation)
+      ? within(
+          'Inflation',
+          fieldProblem(settings.inflation, ['averageAnnualReturnPercentage', 'standardDeviationPercentage'], {
+            required: ['averageAnnualReturnPercentage', 'standardDeviationPercentage'],
+          })
+        )
+      : '"inflation" should be an object') ??
+    listProblem(settings.asset_classes, 'Asset class', (asset) =>
+      fieldProblem(asset, ['name', 'allocationPercentage', 'averageAnnualReturnPercentage', 'standardDeviationPercentage'])
+    );
+  return problem;
+};

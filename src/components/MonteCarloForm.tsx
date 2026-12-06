@@ -26,6 +26,7 @@ import {
   SavedSettings,
   hasKnownSettingsVersion,
   migrateSettings,
+  settingsProblem,
 } from '../calculators/Settings';
 import ScenarioTagsDialog from './ScenarioTagsDialog';
 import ScenarioLibrary from './ScenarioLibrary';
@@ -260,6 +261,12 @@ const SuccessRateField = ({
 // Saved scenarios and imported files can be of any earlier settings version;
 // they're brought up to date when loaded. One of a version this app doesn't
 // know is refused, so it never reaches the scenario list.
+/**
+ * Whether saved settings are worth keeping when scenarios load from this
+ * browser's storage. Imports and backups get the stricter settingsProblem
+ * check; this one stays as it was, so no scenario saved before that check
+ * disappears from the library.
+ */
 const isMonteCarloSettings = (settings: unknown): settings is SavedSettings => {
   if (!settings || typeof settings !== 'object') return false;
   if (!hasKnownSettingsVersion(settings)) return false;
@@ -282,6 +289,9 @@ const isMonteCarloSettings = (settings: unknown): settings is SavedSettings => {
   }
   return true;
 };
+
+/** Whether imported settings, from a file or a backup, have the shape the form can read. */
+const isImportableSettings = (settings: unknown): settings is SavedSettings => settingsProblem(settings) === null;
 
 const MonteCarloForm = ({
   fetcher,
@@ -672,13 +682,19 @@ const MonteCarloForm = ({
       try {
         const content = reader.result;
         const parsed = JSON.parse(String(content));
-        const restored = scenariosFromBackup(parsed, isMonteCarloSettings);
+        // A backup gets the strict check too, so a hand-edited one can't
+        // bring in settings the form can't read. (A scenario saved before
+        // that check, with a value of the wrong type, is left out.)
+        const restored = scenariosFromBackup(parsed, isImportableSettings);
         if (restored) {
-          savedScenarios.restore(restored, file.name);
+          savedScenarios.restore(restored, file.name, parsed.scenarios.length - restored.length);
           return;
         }
-        if (!isMonteCarloSettings(parsed)) {
-          throw new Error('Invalid simulation settings file.');
+        const problem = settingsProblem(parsed);
+        if (problem) {
+          setImportError(`Unable to import settings from ${file.name}: ${problem}.`);
+          setImportMessage(null);
+          return;
         }
         applySettings(parsed);
 
