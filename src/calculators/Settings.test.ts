@@ -1,4 +1,6 @@
-import { MonteCarloSettings, SavedSettings, hasKnownSettingsVersion, migrateSettings, withMilestoneDates } from './Settings';
+import fs from 'fs';
+import path from 'path';
+import { MonteCarloSettings, SavedSettings, hasKnownSettingsVersion, migrateSettings, settingsProblem, withMilestoneDates } from './Settings';
 
 const job = (fields: Record<string, unknown>) => ({
   name: '',
@@ -168,3 +170,80 @@ describe('migrateSettings', () => {
     });
   });
 });
+
+describe('settingsProblem', () => {
+  const current = (extra: object = {}) =>
+    migrateSettings(version1([job({ name: 'Work', endDate: '', atRetirement: 'stops' })], {
+      life_events: [{ name: 'House', date: '2030-01-01', balanceChange: '-1', monthlyExpensesChange: '0' }],
+      asset_classes: [{ name: 'Stocks', allocationPercentage: '100', averageAnnualReturnPercentage: '9', standardDeviationPercentage: '18' }],
+    })) as any;
+  const withJob = (fields: object) => { const s = current(); return { ...s, jobs: [{ ...s.jobs[0], ...fields }] }; };
+  const withEvent = (fields: object) => { const s = current(); return { ...s, life_events: [{ ...s.life_events[0], ...fields }] }; };
+
+  test('every settings file in the golden scenarios passes', () => {
+    const folder = path.join(__dirname, 'golden', 'scenarios');
+    const problems = fs.readdirSync(folder).map((file) => [file, settingsProblem(JSON.parse(fs.readFileSync(path.join(folder, file), 'utf8')))]);
+    expect(problems.filter(([, problem]) => problem)).toEqual([]);
+    expect(problems.length).toBeGreaterThan(0);
+  });
+
+  test('a current file passes, also with fields missing that older files lack', () => {
+    expect(settingsProblem(current())).toBeNull();
+    const { milestones, ...noMilestones } = current();
+    expect(settingsProblem(noMilestones)).toBeNull();
+    const { end, ...noEnd } = current().jobs[0];
+    expect(settingsProblem({ ...current(), jobs: [noEnd] })).toBeNull();
+    expect(settingsProblem({ ...current(), retirement: { mode: 'ready', confidence: '85', date: '' } })).toBeNull();
+  });
+
+  test('a version 1 file passes, with or without retirement', () => {
+    expect(settingsProblem(version1([job({ atRetirement: 'stops' })]))).toBeNull();
+    expect(settingsProblem(settingsWith([job({})]))).toBeNull();
+  });
+
+  test.each([
+    ['not an object', [], 'it is not a settings file'],
+    ['a newer version', { version: 3 }, 'it is from a newer version of PRetire'],
+    ['a number where text belongs', { endYear: 2090 }, '"endYear" should be text'],
+    ['version 2 without retirement', { retirement: undefined }, '"retirement" should be an object'],
+    ['a bad retirement field', { retirement: { mode: 'ready', confidence: 85, date: '' } }, 'Retirement: "confidence" should be text'],
+    ['jobs not a list', { jobs: {} }, 'Income should be a list'],
+    ['an income that is null', { jobs: [null] }, 'Income 1: should be an object'],
+    ['a milestone that is null', { milestones: [null] }, 'Milestone 1: should be an object'],
+    ['a milestone without a name', { milestones: [{ id: 'a', date: '2030-01-01' }] }, 'Milestone 1: "name" is missing'],
+    ['a milestone date as a number', { milestones: [{ id: 'a', name: 'x', date: 2030 }] }, 'Milestone 1: "date" should be text'],
+    ['inflation missing', { inflation: undefined }, '"inflation" should be an object'],
+    ['inflation without its return', { inflation: { standardDeviationPercentage: '1' } }, 'Inflation: "averageAnnualReturnPercentage" is missing'],
+    ['an asset class field as an object', { asset_classes: [{ name: 'x', allocationPercentage: {} }] }, 'Asset class 1: "allocationPercentage" should be text'],
+  ])('refuses %s', (_label, change, problem) => {
+    expect(settingsProblem(Array.isArray(change) ? change : { ...current(), ...change })).toBe(problem);
+  });
+
+  test.each([
+    ['an income amount as a number', { postTaxAnnualIncome: 50000 }, 'Income 1: "postTaxAnnualIncome" should be text'],
+    ['a switch as a number', { adjustForInflation: 1 }, 'Income 1: "adjustForInflation" should be true or false'],
+    ['an end that is null', { end: null }, 'Income 1: "end" should be one of: retirement, date, never, milestone'],
+    ['an end of an unknown kind', { end: { kind: 'someday' } }, 'Income 1: "end" should be one of: retirement, date, never, milestone'],
+    ['an end date as a number', { end: { kind: 'date', date: 2030 } }, 'Income 1: "end.date" should be text'],
+    ['a milestone end without an id', { end: { kind: 'milestone' } }, 'Income 1: "end.id" should be text'],
+  ])('refuses %s', (_label, fields, problem) => {
+    expect(settingsProblem(withJob(fields))).toBe(problem);
+  });
+
+  test.each([
+    ['an "on" that is a string', { on: 'retirement' }, 'Life event 1: "on" should be one of: retirement, date, milestone'],
+    ['a name as a number', { name: 3 }, 'Life event 1: "name" should be text'],
+  ])('refuses a life event with %s', (_label, fields, problem) => {
+    expect(settingsProblem(withEvent(fields))).toBe(problem);
+  });
+
+  test('checks version 1 items by their own fields', () => {
+    expect(settingsProblem(settingsWith([job({ endDate: 2030 })]))).toBe('Income 1: "endDate" should be text');
+    expect(settingsProblem(settingsWith([], { life_events: [null] }))).toBe('Life event 1: should be an object');
+    expect(settingsProblem(settingsWith([], { life_events: [{ name: 'x', date: '', atRetirement: 'yes' }] }))).toBeNull();
+    expect(settingsProblem(settingsWith([], { life_events: [{ name: 'x', date: '', atRetirement: 1 }] }))).toBe(
+      'Life event 1: "atRetirement" should be true or false'
+    );
+  });
+});
+
