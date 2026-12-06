@@ -4,6 +4,7 @@ import { FetcherWithComponents } from 'react-router-dom';
 import HasManyRows from './HasManyRows';
 import ScenarioBar from './ScenarioBar';
 import MilestoneDatePicker, { MilestoneDate } from './MilestoneDatePicker';
+import { incomeNeverPaysWarning } from './incomeWarning';
 import {
   JOB_FIELD_NAMES,
   JOB_FIELDS,
@@ -39,6 +40,8 @@ const LIFE_EVENT_FIELDS = ['name', 'balanceChange', 'monthlyExpensesChange'];
 
 // New income ends at Retirement; new life events are on a date.
 const DEFAULT_INCOME_END: MilestoneDate = { kind: 'retirement', date: '', sooner: false };
+// "Add other income" rows: Social Security, a pension or rent.
+const OTHER_INCOME_END: MilestoneDate = { kind: 'never', date: '' };
 const DEFAULT_LIFE_EVENT_DATE: MilestoneDate = { kind: 'date', date: '' };
 
 /** An income's saved end, as its Ends picker shows it. */
@@ -290,6 +293,11 @@ const MonteCarloForm = ({
   // Each income's end and each life event's date, by row (see
   // MilestoneDatePicker). Rows without one yet use the defaults.
   const [incomeEnds, setIncomeEnds] = useState<MilestoneDate[]>([]);
+  // Each income's yearly amount and start date as typed, by row, for the
+  // warning about income that may never pay. The inputs keep their own
+  // values; these follow them.
+  const [incomeAmounts, setIncomeAmounts] = useState<string[]>([]);
+  const [incomeStarts, setIncomeStarts] = useState<string[]>([]);
   const [lifeEventDates, setLifeEventDates] = useState<MilestoneDate[]>([]);
   const [numAssetClasses, setNumAssetClasses] = useState(2);
   const [activeSettingsTab, setActiveSettingsTab] = useState(0);
@@ -498,6 +506,8 @@ const MonteCarloForm = ({
     setRetirementDate(settings.retirement.date);
     setHasNoLaterThan(Boolean(settings.retirement.noLaterThan));
     setIncomeEnds(settings.jobs.map((job) => pickerFromIncomeEnd(job.end)));
+    setIncomeAmounts(settings.jobs.map((job) => job.postTaxAnnualIncome));
+    setIncomeStarts(settings.jobs.map((job) => job.startDate));
     setLifeEventDates(settings.life_events.map((event) => pickerFromLifeEventDate(event.on)));
     const targetJobs = Math.max(settings.jobs.length, 1);
     const targetLifeEvents = Math.max(settings.life_events.length, 1);
@@ -896,8 +906,6 @@ const MonteCarloForm = ({
           <div className={activeSettingsTab === 1 ? '' : 'd-none'}>
             <HasManyRows
               numRows={numJobs}
-              setNumRows={setNumJobs}
-              buttonText="Add an income source"
               rowComponent={(index) => (
                 <Row key={`income-source-row-${index}`}>
                   <Col xs={12} sm={6} md={6} lg={2} className="flex-grow-1">
@@ -905,7 +913,9 @@ const MonteCarloForm = ({
                       <Form.Label>Name</Form.Label>
                       <Form.Control
                         type="name"
-                        placeholder="Job name"
+                        placeholder={
+                          (incomeEnds[index] ?? DEFAULT_INCOME_END).kind === 'never' ? 'Social Security' : 'Job name'
+                        }
                         name="jobs[][name]"
                       />
                     </Form.Group>
@@ -923,6 +933,7 @@ const MonteCarloForm = ({
                           name="jobs[][postTaxAnnualIncome]"
                           placeholder="10000"
                           autoFocus
+                          onChange={(event) => setRow(setIncomeAmounts, index, event.target.value)}
                         />
                       </InputGroup>
                       <Form.Text>(post-tax)</Form.Text>
@@ -951,7 +962,11 @@ const MonteCarloForm = ({
                     <Form.Group>
                       <Form.Label>Start Date</Form.Label>
                       <InputGroup>
-                        <Form.Control type="date" name="jobs[][startDate]" />
+                        <Form.Control
+                          type="date"
+                          name="jobs[][startDate]"
+                          onChange={(event) => setRow(setIncomeStarts, index, event.target.value)}
+                        />
                       </InputGroup>
                       <Form.Text className="text-muted">
                         (leave empty if already started)
@@ -976,9 +991,45 @@ const MonteCarloForm = ({
                       pension). An end date is the first day without it.
                     </Form.Text>
                   </Col>
+                  {(() => {
+                    const warning = incomeNeverPaysWarning({
+                      income: incomeAmounts[index] ?? '',
+                      startDate: incomeStarts[index] ?? '',
+                      end: incomeEnds[index] ?? DEFAULT_INCOME_END,
+                      mode: retirementMode,
+                      retirementDate,
+                      planStart,
+                    });
+                    return warning ? (
+                      <Col xs={12}>
+                        <div className="text-warning-emphasis small" role="status">
+                          {warning}
+                        </div>
+                      </Col>
+                    ) : null;
+                  })()}
                 </Row>
               )}
             />
+            <Row className="my-2 g-2">
+              <Col xs="auto">
+                <Button type="button" onClick={() => setNumJobs((count) => count + 1)}>
+                  Add job
+                </Button>
+              </Col>
+              <Col xs="auto">
+                <Button
+                  type="button"
+                  variant="outline-primary"
+                  onClick={() => {
+                    setRow(setIncomeEnds, numJobs, OTHER_INCOME_END);
+                    setNumJobs((count) => count + 1);
+                  }}
+                >
+                  Add other income (Social Security, pension, rent)
+                </Button>
+              </Col>
+            </Row>
           </div>
 
           {/* Life Events */}

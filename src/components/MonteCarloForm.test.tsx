@@ -73,7 +73,7 @@ describe('MonteCarloForm and parseJobs', () => {
 
   test('each inflation switch stays with its own job in the submitted form', () => {
     const { form, all } = renderForm();
-    fireEvent.click(screen.getByText('Add an income source'));
+    fireEvent.click(screen.getByText('Add job'));
     fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '60000' } });
     fireEvent.change(all('postTaxAnnualIncome')[1], { target: { value: '25000' } });
 
@@ -84,6 +84,40 @@ describe('MonteCarloForm and parseJobs', () => {
     const jobs = parseJobs(new FormData(form));
     expect(jobs.map((job) => job.postTaxAnnualIncome)).toEqual([60000, 25000]);
     expect(jobs.map((job) => job.adjustForInflation)).toEqual([false, true]);
+  });
+});
+
+describe('MonteCarloForm income buttons and warning', () => {
+  test('"Add job" adds a row that ends at Retirement; "Add other income" one that does not end', () => {
+    const { form } = renderForm();
+    fireEvent.click(screen.getByText('Add job'));
+    fireEvent.click(screen.getByText('Add other income (Social Security, pension, rent)'));
+
+    expect(new FormData(form).getAll('jobs[][endKind]')).toEqual(['retirement', 'retirement', 'never']);
+    const names = Array.from(form.querySelectorAll<HTMLInputElement>('[name="jobs[][name]"]'));
+    expect(names.map((input) => input.placeholder)).toEqual(['Job name', 'Job name', 'Social Security']);
+  });
+
+  test('warns when income that starts later ends at Retirement, until it does not end', () => {
+    const { all } = renderForm();
+    const warning = /This income ends when you retire\. In futures that retire before 2058, it never pays/;
+    fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '30000' } });
+    fireEvent.change(all('startDate')[0], { target: { value: '2058-01-01' } });
+    expect(screen.getByText(warning)).toBeInTheDocument();
+
+    fireEvent.change(ends()[0], { target: { value: 'never' } });
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+  });
+
+  test('warns about an imported row too', async () => {
+    const readExport = captureExport();
+    const { form } = renderForm();
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+    settings.jobs = [{ ...settings.jobs[0], postTaxAnnualIncome: '30000', startDate: '2058-01-01', end: { kind: 'retirement' } }];
+
+    importSettings(form, settings);
+    expect(await screen.findByText(/In futures that retire before 2058, it never pays/)).toBeInTheDocument();
   });
 });
 
@@ -150,7 +184,7 @@ describe('MonteCarloForm settings export and import', () => {
   test('inflation switches export as true/false and import back to their own jobs', async () => {
     const readExport = captureExport();
     const { form, all } = renderForm();
-    fireEvent.click(screen.getByText('Add an income source'));
+    fireEvent.click(screen.getByText('Add job'));
     await waitFor(() => expect(all('adjustForInflation')).toHaveLength(2));
     fireEvent.click(all('adjustForInflation')[0]);
 
@@ -170,8 +204,8 @@ describe('MonteCarloForm settings export and import', () => {
   test('when each income ends survives exporting and importing', async () => {
     const readExport = captureExport();
     const { form, all } = renderForm();
-    fireEvent.click(screen.getByText('Add an income source'));
-    fireEvent.click(screen.getByText('Add an income source'));
+    fireEvent.click(screen.getByText('Add job'));
+    fireEvent.click(screen.getByText('Add job'));
     await waitFor(() => expect(ends()).toHaveLength(3));
     fireEvent.click(screen.getAllByLabelText('Or on a date if sooner')[0]);
     fireEvent.change(screen.getAllByLabelText('Ends: earlier date')[0], { target: { value: '2040-06-01' } });
@@ -532,7 +566,7 @@ describe('MonteCarloForm saved scenarios', () => {
 
   test('a scenario with more income sources runs only once its rows are filled', async () => {
     const view = renderForm();
-    fireEvent.click(screen.getByText('Add an income source'));
+    fireEvent.click(screen.getByText('Add job'));
     await waitFor(() => expect(view.all('postTaxAnnualIncome')).toHaveLength(2));
     fireEvent.change(view.all('postTaxAnnualIncome')[1], { target: { value: '25000' } });
     saveAs('Two jobs');

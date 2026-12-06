@@ -1,0 +1,51 @@
+import { incomeNeverPaysWarning } from './incomeWarning';
+
+const retirement = { kind: 'retirement' as const, date: '', sooner: false };
+const warn = (fields: Partial<Parameters<typeof incomeNeverPaysWarning>[0]>) =>
+  incomeNeverPaysWarning({
+    income: '20000',
+    startDate: '2052-03-01',
+    end: retirement,
+    mode: 'ready',
+    retirementDate: '',
+    planStart: '2027-01-01',
+    ...fields,
+  });
+
+describe('incomeNeverPaysWarning', () => {
+  test('when ready: income that starts later and ends at Retirement may never pay', () => {
+    expect(warn({})).toBe(
+      'This income ends when you retire. In futures that retire before 2052, it never pays. Did you mean "Doesn\'t end"?'
+    );
+    // Also with an "or on a date if sooner" date.
+    expect(warn({ end: { kind: 'retirement', date: '2060-01-01', sooner: true } })).toMatch(/before 2052/);
+  });
+
+  test('no warning for income that has started, or that does not end at Retirement', () => {
+    expect(warn({ startDate: '' })).toBeUndefined();
+    expect(warn({ startDate: '2027-01-01' })).toBeUndefined();
+    expect(warn({ startDate: '2020-05-01' })).toBeUndefined();
+    expect(warn({ end: { kind: 'never', date: '' } })).toBeUndefined();
+    expect(warn({ income: '' })).toBeUndefined();
+    expect(warn({ income: '0' })).toBeUndefined();
+    expect(warn({ end: { kind: 'date', date: '2060-01-01' } })).toBeUndefined();
+  });
+
+  test('on a date: only when that date is not after the start', () => {
+    expect(warn({ mode: 'date', retirementDate: '2045-06-30' })).toBe(
+      'This income ends when you retire on June 30, 2045, before it starts, so it never pays. Did you mean "Doesn\'t end"?'
+    );
+    expect(warn({ mode: 'date', retirementDate: '2052-03-01' })).toMatch(/never pays/);
+    expect(warn({ mode: 'date', retirementDate: '2055-01-01' })).toBeUndefined();
+    expect(warn({ mode: 'date', retirementDate: '' })).toBeUndefined();
+  });
+
+  test('already retired: any income that ends at Retirement never pays', () => {
+    expect(warn({ mode: 'retired', startDate: '' })).toBe(
+      'You\'re already retired, so income that ends at Retirement never pays. Did you mean "Doesn\'t end"?'
+    );
+    expect(warn({ mode: 'retired', end: { kind: 'never', date: '' } })).toBeUndefined();
+    // Not on the blank row the form always shows.
+    expect(warn({ mode: 'retired', startDate: '', income: '' })).toBeUndefined();
+  });
+});
