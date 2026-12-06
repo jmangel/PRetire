@@ -7,7 +7,14 @@ import TagEditor from './TagEditor';
 export type TagTwin = { name: string; differences: string[] };
 
 export type ScenarioDialogMode =
-  | { kind: 'saveAs'; tags: ScenarioTags; copiedFrom?: string }
+  | {
+      kind: 'saveAs';
+      tags: ScenarioTags;
+      copiedFrom?: string;
+      /** A name to start with, and a note on where the scenario starts from (creating one from the compare grid). */
+      name?: string;
+      note?: string;
+    }
   | { kind: 'editTags'; scenarioId: string; name: string; tags: ScenarioTags };
 
 /**
@@ -36,7 +43,7 @@ const ScenarioTagsDialog = ({ mode, error, vocabulary, findTwin, onSaveAs, onSav
   const [openedFor, setOpenedFor] = useState(mode);
   if (mode !== openedFor) {
     setOpenedFor(mode);
-    setName('');
+    setName(mode?.kind === 'saveAs' ? mode.name ?? '' : '');
     setTags(mode?.tags ?? emptyTags());
     setTagInput('');
   }
@@ -93,7 +100,9 @@ const ScenarioTagsDialog = ({ mode, error, vocabulary, findTwin, onSaveAs, onSav
             onInputChange={setTagInput}
             vocabulary={vocabulary}
           />
-          {mode.kind === 'saveAs' && mode.copiedFrom && (
+          {mode.kind === 'saveAs' && mode.note ? (
+            <Form.Text className="d-block text-muted">{mode.note}</Form.Text>
+          ) : mode.kind === 'saveAs' && mode.copiedFrom && (
             <Form.Text className="d-block text-muted">Tags copied from "{mode.copiedFrom}".</Form.Text>
           )}
         </Form.Group>

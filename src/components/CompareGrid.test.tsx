@@ -26,8 +26,9 @@ const scenarios = [
 
 const renderGrid = (shown = scenarios, filters: TagFilters = emptyFilters()) => {
   const onLoad = jest.fn();
-  render(<CompareGrid scenarios={shown} vocabulary={tagVocabulary(shown)} filters={filters} onLoad={onLoad} />);
-  return { onLoad };
+  const onCreate = jest.fn();
+  render(<CompareGrid scenarios={shown} vocabulary={tagVocabulary(shown)} filters={filters} onLoad={onLoad} onCreate={onCreate} />);
+  return { onLoad, onCreate };
 };
 const cell = (label: string) => screen.getByLabelText(label);
 const headers = () => screen.getAllByRole('columnheader').map((th) => th.textContent);
@@ -74,9 +75,153 @@ describe('CompareGrid', () => {
     expect(onLoad).toHaveBeenCalledWith('Austin single');
   });
 
-  test('a cell with no scenario is empty', () => {
+  test('a cell with no scenario is empty, and offers to create one; a "(none)" cell does not', () => {
     renderGrid();
-    expect(cell('Household Married, Location Lisbon')).toHaveTextContent(/^—$/);
+    expect(cell('Household Married, Location Lisbon')).toHaveTextContent(/^—\+ Create$/);
+    expect(cell('Household (none), Location Austin')).toHaveTextContent(/^—$/);
+  });
+
+  test('creating from a neighbor copies it with that tag changed', () => {
+    const { onCreate } = renderGrid([
+      scenario('Austin married', { Household: 'Married', Location: 'Austin' }, { rate: 0.9 }),
+      scenario('Lisbon single', { Household: 'Single', Location: 'Lisbon' }, { rate: 0.8 }),
+    ]);
+    // Single + Austin: Austin married is in its column, Lisbon single in its row.
+    fireEvent.click(screen.getByRole('button', { name: 'Create Household Single, Location Austin' }));
+    const picker = screen.getByLabelText('Create Household: Single, Location: Austin');
+    expect(picker).toHaveTextContent('2 scenarios are one tag away');
+    expect(picker).toHaveTextContent('Start from "Austin married" (change Household: Married → Single)');
+    expect(picker).toHaveTextContent('Start from "Lisbon single" (change Location: Lisbon → Austin)');
+    fireEvent.click(within(picker).getByRole('button', { name: 'Start from Lisbon single' }));
+    expect(onCreate).toHaveBeenCalledWith({
+      fromId: 'Lisbon single',
+      tags: { dimensions: { Household: 'Single', Location: 'Austin' }, labels: [] },
+      name: 'Lisbon single (Austin)',
+      note: expect.stringContaining('Copied from "Lisbon single", with Location: Austin.'),
+    });
+    expect(screen.queryByLabelText(/^Create Household: /)).toBeNull();
+  });
+
+  test('the picker closes when a filter hides its cell or a save fills it', () => {
+    const shown = [scenario('Austin married', { Household: 'Married', Location: 'Austin' }), scenario('Lisbon single', { Household: 'Single', Location: 'Lisbon' })];
+    const grid = (list: GridScenario[], filters: TagFilters = emptyFilters()) => (
+      <CompareGrid scenarios={list} vocabulary={tagVocabulary(shown)} filters={filters} onLoad={jest.fn()} onCreate={jest.fn()} />
+    );
+    const { rerender } = render(grid(shown));
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Create Household Single, Location Austin' }));
+    const picker = () => screen.queryByLabelText('Create Household: Single, Location: Austin');
+    open();
+    expect(picker()).not.toBeNull();
+    rerender(grid(shown.slice(1), { dimensions: { Location: ['Lisbon'] }, labels: [] }));
+    expect(picker()).toBeNull();
+    rerender(grid(shown));
+    // Closed for good: it does not come back when the cell shows again.
+    expect(picker()).toBeNull();
+    open();
+    rerender(grid([...shown, scenario('Austin single', { Household: 'Single', Location: 'Austin' })]));
+    expect(picker()).toBeNull();
+    // A filter on the rows hides it too.
+    rerender(grid(shown));
+    open();
+    rerender(grid(shown.slice(0, 1), { dimensions: { Household: ['Married'] }, labels: [] }));
+    expect(picker()).toBeNull();
+  });
+
+  test('a neighbor without the tag gets it added', () => {
+    renderGrid([scenario('Lisbon idea', { Location: 'Lisbon' }), scenario('Austin single', { Household: 'Single', Location: 'Austin' })]);
+    fireEvent.click(screen.getByRole('button', { name: 'Create Household Single, Location Lisbon' }));
+    expect(screen.getByLabelText('Create Household: Single, Location: Lisbon')).toHaveTextContent(
+      'Start from "Lisbon idea" (add Household: Single)'
+    );
+  });
+
+  test('with no neighbor, starts from the form with the cell\'s tags and any pinned one', () => {
+    // The filter pins Career to BigCo, which leaves one scenario: Married in Austin.
+    const shown = [scenario('Austin married', { Household: 'Married', Location: 'Austin', Career: 'BigCo' }, { rate: 0.9 })];
+    const all = [...shown, scenario('Lisbon single', { Household: 'Single', Location: 'Lisbon', Career: 'Freelance' })];
+    const onCreate = jest.fn();
+    render(
+      <CompareGrid
+        scenarios={shown}
+        vocabulary={tagVocabulary(all)}
+        filters={{ dimensions: { Career: ['BigCo'] }, labels: [] }}
+        onLoad={jest.fn()}
+        onCreate={onCreate}
+      />
+    );
+    fireEvent.change(screen.getByLabelText('Rows'), { target: { value: 'Household' } });
+    fireEvent.change(screen.getByLabelText('Columns'), { target: { value: 'Location' } });
+    // Single + Lisbon shares neither a row nor a column with Austin married.
+    fireEvent.click(screen.getByRole('button', { name: 'Create Household Single, Location Lisbon' }));
+    const picker = screen.getByLabelText('Create Household: Single, Location: Lisbon');
+    expect(picker).toHaveTextContent('No scenario in this row or column');
+    fireEvent.click(within(picker).getByRole('button', { name: 'Start from the form' }));
+    expect(onCreate).toHaveBeenCalledWith({
+      tags: { dimensions: { Household: 'Single', Location: 'Lisbon', Career: 'BigCo' }, labels: [] },
+      name: 'Single, Lisbon',
+      note: expect.stringContaining('Starts from the settings in the form now.'),
+    });
+  });
+
+  test('from the form, only a filter on one value or one label adds a tag', () => {
+    const shown = [{ ...scenario('Austin married', { Household: 'Married', Location: 'Austin', Career: 'BigCo' }), tags: { dimensions: { Household: 'Married', Location: 'Austin', Career: 'BigCo' }, labels: ['favorite'] } }];
+    const onCreate = jest.fn();
+    render(
+      <CompareGrid
+        scenarios={shown}
+        vocabulary={tagVocabulary([...shown, scenario('Lisbon single', { Household: 'Single', Location: 'Lisbon', Team: 'A', Region: 'EU' })])}
+        filters={{ dimensions: { Career: ['BigCo'], Team: ['A', 'B'], Region: ['(none)'] }, labels: ['favorite'] }}
+        onLoad={jest.fn()}
+        onCreate={onCreate}
+      />
+    );
+    fireEvent.change(screen.getByLabelText('Rows'), { target: { value: 'Household' } });
+    fireEvent.change(screen.getByLabelText('Columns'), { target: { value: 'Location' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Household Single, Location Lisbon' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start from the form' }));
+    expect(onCreate.mock.calls[0][0].tags).toEqual({
+      dimensions: { Household: 'Single', Location: 'Lisbon', Career: 'BigCo' },
+      labels: ['favorite'],
+    });
+  });
+
+  test('with one axis, a neighbor is any scenario in another row, and the name is the row', () => {
+    const shown = [scenario('Austin married', { Household: 'Married', Location: 'Austin' }), scenario('Lisbon idea', { Location: 'Lisbon' })];
+    const onCreate = jest.fn();
+    // Single comes from a scenario the filters hide.
+    const vocabulary = tagVocabulary([...shown, scenario('Hidden', { Household: 'Single' })]);
+    render(<CompareGrid scenarios={shown} vocabulary={vocabulary} filters={emptyFilters()} onLoad={jest.fn()} onCreate={onCreate} />);
+    fireEvent.change(screen.getByLabelText('Columns'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Household Single' }));
+    const picker = screen.getByLabelText('Create Household: Single');
+    expect(picker).toHaveTextContent('Start from "Austin married" (change Household: Married → Single)');
+    expect(picker).toHaveTextContent('Start from "Lisbon idea" (add Household: Single)');
+    fireEvent.click(within(picker).getByRole('button', { name: 'Start from Lisbon idea' }));
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
+      fromId: 'Lisbon idea',
+      tags: { dimensions: { Location: 'Lisbon', Household: 'Single' }, labels: [] },
+      name: 'Lisbon idea (Single)',
+    }));
+  });
+
+  test('changing the axes closes the picker', () => {
+    renderGrid();
+    fireEvent.click(screen.getByRole('button', { name: 'Create Household Married, Location Lisbon' }));
+    expect(screen.getByLabelText('Create Household: Married, Location: Lisbon')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Swap' }));
+    expect(screen.queryByLabelText('Create Household: Married, Location: Lisbon')).toBeNull();
+  });
+
+  test('Cancel, or a second click on "+ Create", closes the picker', () => {
+    renderGrid();
+    const create = () => fireEvent.click(screen.getByRole('button', { name: 'Create Household Married, Location Lisbon' }));
+    const picker = () => screen.queryByLabelText('Create Household: Married, Location: Lisbon');
+    create();
+    fireEvent.click(within(picker()!).getByRole('button', { name: 'Cancel' }));
+    expect(picker()).toBeNull();
+    create();
+    create();
+    expect(picker()).toBeNull();
   });
 
   test('out-of-date results stay visible, say why, and offer Run', () => {
@@ -133,6 +278,7 @@ describe('CompareGrid', () => {
         vocabulary={tagVocabulary(scenarios)}
         filters={{ dimensions: { Household: ['(none)'] }, labels: [] }}
         onLoad={jest.fn()}
+        onCreate={jest.fn()}
       />
     );
     expect(rowHeaders()).toEqual(['(none)']);
@@ -160,13 +306,13 @@ describe('CompareGrid', () => {
   test('falls back to the first dimensions when a picked one goes away', () => {
     const onLoad = jest.fn();
     const { rerender } = render(
-      <CompareGrid scenarios={scenarios} vocabulary={tagVocabulary(scenarios)} filters={emptyFilters()} onLoad={onLoad} />
+      <CompareGrid scenarios={scenarios} vocabulary={tagVocabulary(scenarios)} filters={emptyFilters()} onLoad={onLoad} onCreate={jest.fn()} />
     );
     fireEvent.click(screen.getByRole('button', { name: 'Swap' }));
     expect(screen.getByLabelText('Rows')).toHaveValue('Location');
     // Every Location tag is edited away.
     const withoutLocation = scenarios.map((s) => ({ ...s, tags: { dimensions: { Household: s.tags!.dimensions.Household ?? 'Single' }, labels: [] } }));
-    rerender(<CompareGrid scenarios={withoutLocation} vocabulary={tagVocabulary(withoutLocation)} filters={emptyFilters()} onLoad={onLoad} />);
+    rerender(<CompareGrid scenarios={withoutLocation} vocabulary={tagVocabulary(withoutLocation)} filters={emptyFilters()} onLoad={onLoad} onCreate={jest.fn()} />);
     expect(screen.getByLabelText('Rows')).toHaveValue('Household');
     expect(screen.getByLabelText('Columns')).toHaveValue('');
   });

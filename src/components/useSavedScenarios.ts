@@ -141,6 +141,12 @@ export const useSavedScenarios = <Settings,>(
     setDialog({ kind: 'saveAs', tags: selected?.tags ?? emptyTags(), copiedFrom: hasTags(selected?.tags) ? selected?.name : undefined });
   };
 
+  /** Opens Save as with these tags and name, and a note on where the scenario starts from. */
+  const openSaveAsWith = (start: { tags: ScenarioTags; name: string; note: string }) => {
+    setNotice(null);
+    setDialog({ kind: 'saveAs', ...start });
+  };
+
   const openEditTags = (id: string) => {
     const scenario = saved.scenarios.find((candidate) => candidate.id === id);
     if (!scenario) return;
@@ -344,6 +350,7 @@ export const useSavedScenarios = <Settings,>(
     libraryOpen,
     toggleLibrary: () => setLibraryOpen((open) => !open),
     openSaveAs,
+    openSaveAsWith,
     openEditTags,
     closeDialog: () => setDialog(null),
     findTwin,
