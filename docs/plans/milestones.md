@@ -199,12 +199,21 @@ Files: `src/components/MonteCarloResultsCard.tsx`, `ReadyLineSummary.tsx`.
   version 2: the Retirement mode ("already retired"), "No later than", and
   the income ends. Compare the two scenarios after migration. If you do not,
   an old scenario and a new scenario show false differences.
-- Phase C of `saved-scenarios.md` stores a result summary with each scenario
-  and marks scenarios that changed since that run. Do that check on
-  migrated settings, or migration marks all old scenarios as changed. The
-  compare grid must also show a plan with "Already retired", which has no
-  ready year.
-- Merge #34 before this work starts. Both change `MonteCarloForm.tsx` a lot.
+- Phase C of `saved-scenarios.md` (C1 is #40) stores a result summary with
+  each scenario. The summary has a fingerprint: `RESULTS_VERSION`, the first
+  simulated year, and a hash of the settings after `migrateSettings`. A
+  summary whose fingerprint does not match its scenario shows "out of date".
+  - Version 2 changes the migrated settings, so the hash of each saved
+    scenario changes one time. Thus, after this work merges, all stored
+    summaries show "out of date" until each scenario runs again. This is
+    accepted (decided by the owner). Say it in the PR description.
+  - This work must not change the golden results, so it does not increase
+    `RESULTS_VERSION`.
+  - The compare grid must also show a plan with "Already retired", which
+    has no ready year. #40 already shows "already retired" for plans with no
+    work income.
+- #34 is merged. If #40 merges before this work, do the items above in PR 1.
+  If not, tell the saved-scenarios work about them.
 
 ## Testing
 
