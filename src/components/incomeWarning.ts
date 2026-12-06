@@ -17,6 +17,7 @@ export const incomeNeverPaysWarning = ({
   end,
   mode,
   retirementDate,
+  noLaterThan = '',
   planStart,
 }: {
   /** The yearly income as typed. A blank row gets no warning. */
@@ -26,6 +27,8 @@ export const incomeNeverPaysWarning = ({
   mode: RetirementMode;
   /** The "On a date" retirement date. */
   retirementDate: string;
+  /** The "No later than" date, or '' when it doesn't apply. */
+  noLaterThan?: string;
   /** The first day of the simulation. */
   planStart: string;
 }): string | undefined => {
@@ -45,6 +48,17 @@ export const incomeNeverPaysWarning = ({
     }
     if (startDate === '' || retirementDate > startDate) return undefined;
     return `This income ends when you retire on ${on}, before it starts, so it never pays. ${DID_YOU_MEAN}`;
+  }
+  // When ready, "No later than" ends this income by that date in every
+  // future, as the engine does.
+  if (noLaterThan !== '') {
+    const by = formatPlannedDate(new Date(noLaterThan));
+    if (noLaterThan <= planStart) {
+      return `This income ends by your "No later than" date, ${by}, by the time the plan starts, so it never pays. ${DID_YOU_MEAN}`;
+    }
+    if (startDate !== '' && noLaterThan <= startDate) {
+      return `This income ends by your "No later than" date, ${by}, before it starts, so it never pays. ${DID_YOU_MEAN}`;
+    }
   }
   // When ready, a future retires at the end of a year, so work income stops
   // on Jan 1 of the next year at the earliest. Income that starts in the

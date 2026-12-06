@@ -126,6 +126,21 @@ describe('MonteCarloForm income buttons and warning', () => {
     expect(screen.queryByText(/never pays/)).not.toBeInTheDocument();
   });
 
+  test('when ready: warns when the "No later than" date is not after the start', () => {
+    const { all } = renderForm();
+    fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '30000' } });
+    fireEvent.change(all('startDate')[0], { target: { value: `${laterYear}-01-01` } });
+    fireEvent.click(screen.getByLabelText('No later than'));
+    fireEvent.change(screen.getByLabelText('No later than date'), { target: { value: `${laterYear - 5}-06-30` } });
+    const warning = new RegExp(`"No later than" date, June 30, ${laterYear - 5}, before it starts, so it never pays`);
+    expect(screen.getByText(warning)).toBeInTheDocument();
+
+    // Not when "No later than" is off.
+    fireEvent.click(screen.getByLabelText('No later than'));
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`In futures that retire before ${laterYear}`))).toBeInTheDocument();
+  });
+
   test('warns about an imported row too', async () => {
     const readExport = captureExport();
     const { form } = renderForm();

@@ -52,6 +52,26 @@ describe('incomeNeverPaysWarning', () => {
     expect(warn({ mode: 'date', retirementDate: '2027-01-02', startDate: '' })).toBeUndefined();
   });
 
+  test('when ready with "No later than": never pays when that date is not after the start', () => {
+    expect(warn({ noLaterThan: '2045-06-30' })).toBe(
+      'This income ends by your "No later than" date, June 30, 2045, before it starts, so it never pays. Did you mean "Doesn\'t end"?'
+    );
+    // Also for income that starts in the plan's first year, or on that date.
+    expect(warn({ startDate: '2027-06-01', noLaterThan: '2027-03-01' })).toMatch(/before it starts, so it never pays/);
+    expect(warn({ noLaterThan: '2052-03-01' })).toMatch(/before it starts, so it never pays/);
+    // By the plan start, it never pays even if it has started.
+    expect(warn({ startDate: '', noLaterThan: '2027-01-01' })).toBe(
+      'This income ends by your "No later than" date, January 1, 2027, by the time the plan starts, so it never pays. Did you mean "Doesn\'t end"?'
+    );
+    // A later date: only futures that retire early never get it.
+    expect(warn({ noLaterThan: '2052-03-02' })).toMatch(/In futures that retire before 2052/);
+    expect(warn({ startDate: '2027-06-01', noLaterThan: '2027-06-02' })).toBeUndefined();
+    expect(warn({ startDate: '', noLaterThan: '2027-01-02' })).toBeUndefined();
+    // Only when ready, and only for income that ends at Retirement.
+    expect(warn({ mode: 'date', retirementDate: '2060-01-01', noLaterThan: '2045-06-30' })).toBeUndefined();
+    expect(warn({ end: { kind: 'never', date: '', sooner: false }, noLaterThan: '2045-06-30' })).toBeUndefined();
+  });
+
   test('already retired: any income that ends at Retirement never pays', () => {
     expect(warn({ mode: 'retired', startDate: '' })).toBe(
       'You\'re already retired, so income that ends at Retirement never pays. Did you mean "Doesn\'t end"?'

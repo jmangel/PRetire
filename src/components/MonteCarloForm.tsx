@@ -290,6 +290,8 @@ const MonteCarloForm = ({
   const planStart = `${simulationStartYear()}-01-01`;
   const retiresBeforePlanStarts = retirementMode === 'date' && retirementDate !== '' && retirementDate < planStart;
   const [hasNoLaterThan, setHasNoLaterThan] = useState(false);
+  // The "No later than" date, for the income warnings.
+  const [noLaterThanDate, setNoLaterThanDate] = useState('');
   // Each income's end and each life event's date, by row (see
   // MilestoneDatePicker). Rows without one yet use the defaults.
   const [incomeEnds, setIncomeEnds] = useState<MilestoneDate[]>([]);
@@ -505,6 +507,7 @@ const MonteCarloForm = ({
     setConfidence(parseConfidence(settings.retirement.confidence));
     setRetirementDate(settings.retirement.date);
     setHasNoLaterThan(Boolean(settings.retirement.noLaterThan));
+    setNoLaterThanDate(settings.retirement.noLaterThan);
     setIncomeEnds(settings.jobs.map((job) => pickerFromIncomeEnd(job.end)));
     setIncomeAmounts(settings.jobs.map((job) => job.postTaxAnnualIncome));
     setIncomeStarts(settings.jobs.map((job) => job.startDate));
@@ -884,6 +887,7 @@ const MonteCarloForm = ({
                       aria-label="No later than date"
                       size="sm"
                       disabled={retirementMode !== 'ready' || !hasNoLaterThan}
+                      onChange={(event) => setNoLaterThanDate(event.target.value)}
                     />
                   </Col>
                 </Row>
@@ -998,6 +1002,7 @@ const MonteCarloForm = ({
                       end: incomeEnds[index] ?? DEFAULT_INCOME_END,
                       mode: retirementMode,
                       retirementDate,
+                      noLaterThan: hasNoLaterThan ? noLaterThanDate : '',
                       planStart,
                     });
                     // The live region stays on the page, so screen readers
