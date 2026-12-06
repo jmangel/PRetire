@@ -12,7 +12,7 @@ import {
   matchesFilters,
 } from '../scenarioTags';
 import { TagChips } from './TagEditor';
-import CompareGrid, { GridScenario } from './CompareGrid';
+import CompareGrid, { CreateStart, GridScenario } from './CompareGrid';
 
 type LibraryScenario = { id: string; name: string; tags?: ScenarioTags };
 
@@ -61,7 +61,7 @@ const FilterChip = ({ label, values, picked, onChange }: {
  * dimensions. There are no folders: the grouping is picked per view and can
  * be flipped, so no dimension has to be the "top level".
  */
-const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, onEditTags }: {
+const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, onEditTags, onCreate }: {
   scenarios: LibraryScenario[];
   /** A scenario's last run's results, if any, worked out as the library renders. */
   resultOf: (id: string) => LibraryResult | undefined;
@@ -69,6 +69,8 @@ const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, 
   selectedId: string | null;
   onLoad: (id: string) => void;
   onEditTags: (id: string) => void;
+  /** Starts a new scenario for an empty cell of the compare grid. */
+  onCreate: (start: CreateStart) => void;
 }) => {
   const [filters, setFilters] = useState<TagFilters>(emptyFilters());
   const [groupBy, setGroupBy] = useState<[string, string]>(['', '']);
@@ -234,6 +236,7 @@ const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, 
                 vocabulary={vocabulary}
                 filters={activeFilters}
                 onLoad={onLoad}
+                onCreate={onCreate}
               />
             ) : levels.length === 0 ? (
               shown.map(row)

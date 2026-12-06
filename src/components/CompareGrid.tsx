@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Badge, Button, Form } from 'react-bootstrap';
-import { NO_VALUE, ScenarioTags, TagFilters, TagVocabulary, valueOf } from '../scenarioTags';
+import { NO_VALUE, ScenarioTags, TagFilters, TagVocabulary, addTag, emptyTags, valueOf } from '../scenarioTags';
 import { wholePercent } from '../resultSummary';
 
 /** A scenario as the grid shows it. */
@@ -31,25 +31,35 @@ const shadeFor = (rate: number) => {
   return [...SHADES].reverse().find((shade) => percent >= shade.from)!;
 };
 
+/** Where a new scenario starts: a copy of a neighbor (fromId), or the form as it is. */
+export type CreateStart = { fromId?: string; tags: ScenarioTags; name: string; note: string };
+
+/** A scenario one tag away from an empty cell: in its row or its column. */
+type Neighbor = { scenario: GridScenario; dimension: string; from: string; to: string };
+
 /**
  * Saved scenarios compared at a glance: one dimension down the side, another
  * across the top. The library's filters pin the rest. Each cell shows the
  * results stored with its scenarios, so nothing runs until asked: a scenario
  * without current results offers Run, which loads and runs it.
  */
-const CompareGrid = ({ scenarios, vocabulary, filters, onLoad }: {
+const CompareGrid = ({ scenarios, vocabulary, filters, onLoad, onCreate }: {
   /** The scenarios the library's filters let through. */
   scenarios: GridScenario[];
   vocabulary: TagVocabulary;
   filters: TagFilters;
   /** Loads a scenario into the form and runs it. */
   onLoad: (id: string) => void;
+  /** Starts a new scenario for an empty cell. */
+  onCreate: (start: CreateStart) => void;
 }) => {
   const names = vocabulary.dimensions.map((d) => d.name);
   // What the user picked; undefined until they do. Columns can be '' for none.
   const [picked, setPicked] = useState<{ rows?: string; columns?: string }>({});
   // The cell whose list of scenarios is open, by its place in the grid.
   const [openCell, setOpenCell] = useState<string | null>(null);
+  // The empty cell a new scenario is being created for.
+  const [creating, setCreating] = useState<{ row: string; column: string } | null>(null);
   // Until picked, and when a picked dimension goes away, use the first ones.
   const rows = picked.rows !== undefined && names.includes(picked.rows) ? picked.rows : names[0] ?? '';
   const columnChoices = names.filter((name) => name !== rows);
@@ -57,6 +67,7 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad }: {
     picked.columns === '' ? '' : picked.columns !== undefined && columnChoices.includes(picked.columns) ? picked.columns : columnChoices[0] ?? '';
 
   if (!rows) {
+    if (creating) setCreating(null);
     return (
       <div className="text-muted">
         Tag scenarios with a dimension, like "Household: Married", to compare them here.
@@ -75,16 +86,47 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad }: {
   };
   const rowValues = axis(rows);
   const columnValues = columns ? axis(columns) : [''];
+  const inCell = (s: GridScenario, rowValue: string, columnValue: string) =>
+    valueOf(s.tags, rows) === rowValue && (!columns || valueOf(s.tags, columns) === columnValue);
+  // A filter or a new save can hide or fill the cell being created for; then close the picker.
+  const createFor =
+    creating &&
+    rowValues.includes(creating.row) &&
+    columnValues.includes(creating.column) &&
+    !scenarios.some((s) => inCell(s, creating.row, creating.column))
+      ? creating
+      : null;
+  // Forget it too, so it does not come back when the cell shows again.
+  if (creating && !createFor) setCreating(null);
 
   const cell = (rowValue: string, columnValue: string) => {
     const place = columns ? `${rows} ${rowValue}, ${columns} ${columnValue}` : `${rows} ${rowValue}`;
-    const members = scenarios.filter(
-      (s) => valueOf(s.tags, rows) === rowValue && (!columns || valueOf(s.tags, columns) === columnValue)
-    );
+    const members = scenarios.filter((s) => inCell(s, rowValue, columnValue));
     if (members.length === 0) {
+      // A "(none)" cell has no tag to give a new scenario.
+      const canCreate = rowValue !== NO_VALUE && columnValue !== NO_VALUE;
+      const isCreating = createFor?.row === rowValue && createFor?.column === columnValue;
       return (
-        <td key={columnValue} aria-label={place} className="text-center text-muted rounded" style={{ border: '1px dashed #adb5bd' }}>
+        <td
+          key={columnValue}
+          aria-label={place}
+          className="text-center text-muted rounded"
+          style={{ border: `1px ${isCreating ? 'solid #0d6efd' : 'dashed #adb5bd'}` }}
+        >
           —
+          {canCreate && (
+            <div>
+              <Button
+                size="sm"
+                variant="link"
+                className="p-0"
+                aria-label={`Create ${place}`}
+                onClick={() => setCreating(isCreating ? null : { row: rowValue, column: columnValue })}
+              >
+                + Create
+              </Button>
+            </div>
+          )}
         </td>
       );
     }
@@ -196,7 +238,10 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad }: {
           style={{ width: 'auto' }}
           value={rows}
           // Picking the columns' dimension for rows swaps the two.
-          onChange={(event) => setPicked({ rows: event.target.value, columns: event.target.value === columns ? rows : columns })}
+          onChange={(event) => {
+            setCreating(null);
+            setPicked({ rows: event.target.value, columns: event.target.value === columns ? rows : columns });
+          }}
         >
           {names.map((name) => <option key={name}>{name}</option>)}
         </Form.Select>
@@ -206,12 +251,18 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad }: {
           size="sm"
           style={{ width: 'auto' }}
           value={columns}
-          onChange={(event) => setPicked({ rows, columns: event.target.value })}
+          onChange={(event) => {
+            setCreating(null);
+            setPicked({ rows, columns: event.target.value });
+          }}
         >
           <option value="">Nothing</option>
           {columnChoices.map((name) => <option key={name}>{name}</option>)}
         </Form.Select>
-        <Button size="sm" variant="outline-secondary" disabled={!columns} onClick={() => setPicked({ rows: columns, columns: rows })}>
+        <Button size="sm" variant="outline-secondary" disabled={!columns} onClick={() => {
+          setCreating(null);
+          setPicked({ rows: columns, columns: rows });
+        }}>
           Swap
         </Button>
       </div>
@@ -235,6 +286,21 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad }: {
           </tbody>
         </table>
       </div>
+      {createFor && (
+        <CreatePicker
+          rows={rows}
+          columns={columns}
+          row={createFor.row}
+          column={createFor.column}
+          scenarios={scenarios}
+          filters={filters}
+          onCreate={(start) => {
+            setCreating(null);
+            onCreate(start);
+          }}
+          onCancel={() => setCreating(null)}
+        />
+      )}
       <div className="d-flex flex-wrap align-items-center gap-3 small mt-2" aria-label="Shading">
         <span className="text-muted">Shaded by success rate:</span>
         {SHADES.map((shade) => (
@@ -245,6 +311,94 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad }: {
         ))}
         <span className="text-muted">The best result in each cell sets its shade.</span>
       </div>
+    </div>
+  );
+};
+
+/**
+ * Choose where a new scenario for an empty cell starts. A neighbor, one tag
+ * away in the same row or column, is copied with that tag changed. With no
+ * neighbor, it starts from the form as it is. Either way only the tags are
+ * set: after saving, the user edits the settings to match.
+ */
+const CreatePicker = ({ rows, columns, row, column, scenarios, filters, onCreate, onCancel }: {
+  rows: string;
+  columns: string;
+  row: string;
+  column: string;
+  scenarios: GridScenario[];
+  filters: TagFilters;
+  onCreate: (start: CreateStart) => void;
+  onCancel: () => void;
+}) => {
+  const target = columns ? `${rows}: ${row}, ${columns}: ${column}` : `${rows}: ${row}`;
+  const neighbors: Neighbor[] = scenarios.flatMap((scenario) => {
+    const inRow = valueOf(scenario.tags, rows);
+    const inColumn = columns ? valueOf(scenario.tags, columns) : column;
+    if (columns && inRow === row && inColumn !== column) {
+      return [{ scenario, dimension: columns, from: inColumn, to: column }];
+    }
+    if (inColumn === column && inRow !== row) return [{ scenario, dimension: rows, from: inRow, to: row }];
+    return [];
+  });
+  const change = (n: Neighbor) =>
+    n.from === NO_VALUE ? `add ${n.dimension}: ${n.to}` : `change ${n.dimension}: ${n.from} → ${n.to}`;
+  const afterSaving = 'Only the tags change: after saving, edit its settings to match and click Save.';
+  const fromNeighbor = (n: Neighbor): CreateStart => ({
+    fromId: n.scenario.id,
+    tags: addTag(n.scenario.tags ?? emptyTags(), { kind: 'dimension', dimension: n.dimension, value: n.to }),
+    name: `${n.scenario.name} (${n.to})`,
+    note: `Copied from "${n.scenario.name}", with ${n.dimension}: ${n.to}. ${afterSaving}`,
+  });
+  const fromForm = (): CreateStart => {
+    let tags = addTag(emptyTags(), { kind: 'dimension', dimension: rows, value: row });
+    if (columns) tags = addTag(tags, { kind: 'dimension', dimension: columns, value: column });
+    // A filter that pins a dimension to one value counts too.
+    Object.entries(filters.dimensions).forEach(([dimension, values]) => {
+      if (dimension !== rows && dimension !== columns && values.length === 1 && values[0] !== NO_VALUE) {
+        tags = addTag(tags, { kind: 'dimension', dimension, value: values[0] });
+      }
+    });
+    // So does a filter on one label: without it, the library would hide the new scenario.
+    if (filters.labels.length === 1) tags = addTag(tags, { kind: 'label', label: filters.labels[0] });
+    return {
+      tags,
+      name: columns ? `${row}, ${column}` : row,
+      note: `Starts from the settings in the form now. ${afterSaving}`,
+    };
+  };
+
+  return (
+    <div className="border rounded p-2 mt-2 bg-white" aria-label={`Create ${target}`}>
+      <div className="d-flex align-items-center gap-2">
+        <span className="fw-semibold small">Create {target}</span>
+        <Button size="sm" variant="link" className="ms-auto p-0" onClick={onCancel}>Cancel</Button>
+      </div>
+      {neighbors.length === 0 ? (
+        <>
+          <div className="small text-muted">No scenario in this row or column. Start from the form with these tags.</div>
+          <Button size="sm" variant="primary" className="mt-1" onClick={() => onCreate(fromForm())}>
+            Start from the form
+          </Button>
+        </>
+      ) : (
+        <>
+          <div className="small text-muted">
+            {neighbors.length === 1 ? 'One scenario is one tag away:' : `${neighbors.length} scenarios are one tag away. Pick which to start from:`}
+          </div>
+          {neighbors.map((n) => (
+            <div key={n.scenario.id} className="d-flex flex-wrap align-items-center gap-2 border rounded px-2 py-1 mt-1 small">
+              <span className="flex-grow-1">
+                Start from "{n.scenario.name}" <span className="text-muted">({change(n)})</span>
+              </span>
+              <Button size="sm" variant="outline-primary" className="py-0" aria-label={`Start from ${n.scenario.name}`} onClick={() => onCreate(fromNeighbor(n))}>
+                Use this
+              </Button>
+            </div>
+          ))}
+        </>
+      )}
+      <div className="small text-muted mt-1">Only the tags change. Edit the settings to match before saving again.</div>
     </div>
   );
 };

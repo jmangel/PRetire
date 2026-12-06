@@ -1472,6 +1472,31 @@ describe('MonteCarloForm scenario library', () => {
     }
   });
 
+  test('Create in an empty cell copies a neighbor with the cell\'s tag, through Save as', async () => {
+    sample();
+    const { submit } = renderForm();
+    openLibrary();
+    fireEvent.click(within(library()).getByRole('button', { name: 'Compare' }));
+    fireEvent.click(within(library()).getByRole('button', { name: 'Create Household Married, Location Santa Barbara' }));
+    fireEvent.click(within(library()).getByRole('button', { name: 'Start from SB single' }));
+
+    // The neighbor loads and runs, and Save as opens with the changed tag.
+    expect(screen.getByLabelText('Saved scenarios')).toHaveDisplayValue('SB single');
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('SB single (Married)');
+    expect(dialog).toHaveTextContent('Copied from "SB single", with Household: Married.');
+    expect(within(dialog).getByLabelText('Remove tag Household: Married')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Remove tag Location: Santa Barbara')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save scenario' }));
+
+    const saved = JSON.parse(window.localStorage.getItem('pretire.savedScenarios.v1')!).scenarios;
+    const created = saved.find((x: any) => x.name === 'SB single (Married)');
+    expect(created.tags).toEqual({ dimensions: { Household: 'Married', Location: 'Santa Barbara' }, labels: ['favorite'] });
+    expect(created.settings.startingBalance).toBe(saved.find((x: any) => x.name === 'SB single').settings.startingBalance);
+    expect(within(library()).getByLabelText('Household Married, Location Santa Barbara')).toHaveTextContent('SB single (Married)');
+  });
+
   test('Compare shows the scenarios in a grid, and Run there picks and runs one', async () => {
     sample();
     const { submit } = renderForm();

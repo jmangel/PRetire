@@ -731,6 +731,11 @@ const MonteCarloForm = ({
             selectedId={savedScenarios.selectedId}
             onLoad={savedScenarios.select}
             onEditTags={savedScenarios.openEditTags}
+            // A copy of a neighbor loads it first, so Save as saves its settings.
+            onCreate={({ fromId, ...start }) => {
+              if (fromId) savedScenarios.select(fromId);
+              savedScenarios.openSaveAsWith(start);
+            }}
           />
         </div>
       )}
