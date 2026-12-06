@@ -198,7 +198,16 @@ start from and says which tag each would change. With none, it starts from the
 current form. Only the tags change; the user still edits the settings to match
 before saving.
 
-#### Then: Split by
+#### Then: Split by (built)
+
+As built: a "Split by" menu next to Swap offers the dimensions that are not
+the rows or columns. Picking one shows one grid per value of it, with a
+"(none)" grid when a scenario shown has no value for it. The grids sit side
+by side and wrap, with the same rows and columns, and stack on a phone. A
+cell holds only its split's scenarios. "+ Create" in a split looks for
+neighbors only in that split, and the new scenario keeps the split's tag
+(none in the "(none)" grid). Moving the split's dimension to the rows or
+columns turns the split off; Swap keeps it.
 
 A grid shows two dimensions. For a third, either pin one value in the filter
 bar, or use **Split by**: one small grid per value of the third dimension,
