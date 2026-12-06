@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import ReadyLineSummary, { formatPlannedDate, readyHeadline, readySentences, successSentences } from './ReadyLineSummary';
+import ReadyLineSummary, { readyHeadline, readySentences, successSentences } from './ReadyLineSummary';
+import { formatPlannedDate } from '../formatDate';
 
 const summary = {
   p25: 2037, median: 2041, p75: 2045, p90: 2050,

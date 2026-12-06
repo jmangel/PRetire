@@ -240,6 +240,10 @@ const SuccessRateField = ({
 const isMonteCarloSettings = (settings: unknown): settings is SavedSettings => {
   if (!settings || typeof settings !== 'object') return false;
   if (!hasKnownSettingsVersion(settings)) return false;
+  // Version 2 files are read as they are, so they must have retirement.
+  // (Version 1 files without it get one from migrateSettings.)
+  const { version, retirement } = settings as { version?: unknown; retirement?: unknown };
+  if (version !== undefined && (!retirement || typeof retirement !== 'object')) return false;
   const candidate = settings as SavedSettings;
   const hasArray = (value: unknown): value is unknown[] =>
     Array.isArray(value);

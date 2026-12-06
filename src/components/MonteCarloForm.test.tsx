@@ -122,7 +122,8 @@ describe('MonteCarloForm settings export and import', () => {
     expect(all('postTaxAnnualIncome')[0].value).toBe('55555');
   });
 
-  test('a backup keeps out scenarios of a version this app does not know', async () => {
+
+  test('a backup keeps out scenarios of a version this app does not know, or without retirement', async () => {
     const readExport = captureExport();
     const { form } = renderForm();
     fireEvent.click(screen.getByText('Export settings'));
@@ -133,7 +134,12 @@ describe('MonteCarloForm settings export and import', () => {
 
     importSettings(form, {
       pretireScenariosBackup: 1,
-      scenarios: [scenario('Current', settings), scenario('Newer app', { ...settings, version: 3 })],
+      scenarios: [
+        scenario('Current', settings),
+        scenario('Newer app', { ...settings, version: 3 }),
+        // Version 2 is read as it is, so it must have retirement.
+        scenario('No retirement', { ...settings, retirement: undefined }),
+      ],
     });
     await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).not.toBeNull());
     const stored = JSON.parse(window.localStorage.getItem(STORAGE_KEY) as string);

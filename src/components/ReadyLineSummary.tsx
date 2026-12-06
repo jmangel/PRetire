@@ -1,14 +1,7 @@
 import { Form } from 'react-bootstrap';
 import { ForcedCause, ReadyYearSummary, notReadyBreakdown } from '../calculators/ReadyLine';
 import { MAX_CONFIDENCE, MIN_CONFIDENCE, SimulationMode } from '../calculators/MonteCarlo';
-
-export const formatPlannedDate = (date: Date) =>
-  date.toLocaleDateString('en-US', {
-    timeZone: 'UTC', // date inputs are parsed as UTC midnight
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  });
+import { formatPlannedDate } from '../formatDate';
 
 const percent = (share: number) => Math.round(share * 100);
 

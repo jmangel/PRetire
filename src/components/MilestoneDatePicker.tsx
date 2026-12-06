@@ -1,5 +1,5 @@
 import { Form } from 'react-bootstrap';
-import { formatPlannedDate } from './ReadyLineSummary';
+import { formatPlannedDate } from '../formatDate';
 
 /*
  * One picker for every date field that can point to a milestone instead of
