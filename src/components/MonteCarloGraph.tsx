@@ -12,7 +12,7 @@ import {
 import { MonteCarloResult } from "../calculators/PlanInputs";
 import { ChartMilestone } from "../calculators/MonteCarlo";
 import { byMilestoneDate, milestoneName } from "../calculators/Settings";
-import { PaddedYears, RectProps } from "./ReadyYearsChart";
+import { PaddedYears, RectProps, yearStep } from "./ReadyYearsChart";
 import { useMemo } from "react";
 import { axisDollarFormatter, compactDollarFormatter } from "./MonteCarloForm";
 import { CHART_CONTAINER_WIDTH, CHART_SIDE_MARGINS, CHART_Y_AXIS_WIDTH, plotWidth } from "./chartLayout";
@@ -284,7 +284,7 @@ export const milestoneMarkers = (
 
   const plotLeft = CHART_SIDE_MARGINS.left + CHART_Y_AXIS_WIDTH;
   const width = Math.max(0, plotWidth(chartWidth));
-  const step = years.length > 1 ? width / (years.length - 1) : 0;
+  const step = yearStep(chartWidth, years.length);
   const maxChars = Math.max(6, Math.floor((width * 0.45) / LABEL_CHAR_WIDTH));
   const placed: Array<Array<[number, number]>> = Array.from({ length: MILESTONE_LABEL_ROWS }, () => []);
   const overlap = (row: number, [from, to]: [number, number]) =>
@@ -309,7 +309,7 @@ export const milestoneMarkers = (
 };
 
 /** A milestone's name, next to its line, in its row. */
-const MilestoneLabel = ({
+export const MilestoneLabel = ({
   viewBox,
   marker,
 }: {
@@ -623,7 +623,7 @@ const MonteCarloGraph = (props: { results: MonteCarloResult[], deterministicResu
     <ResponsiveContainer width={CHART_CONTAINER_WIDTH} height={550} debounce={100}>
       <Sized chart={(width, height) => {
         const markers = milestoneMarkers(milestones, chartYears, width);
-        const step = chartYears.length > 1 ? plotWidth(width) / (chartYears.length - 1) : 0;
+        const step = yearStep(width, chartYears.length);
         return (
           <LineChart
             width={width}

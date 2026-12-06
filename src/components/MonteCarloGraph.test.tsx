@@ -6,6 +6,7 @@ import MonteCarloGraph, {
   logScaleTicks,
   logTickLabel,
   milestoneMarkers,
+  MilestoneLabel,
   collectBalancesByYear,
   computeBaseTooltipData,
   computeYearExtents,
@@ -274,6 +275,24 @@ describe('milestoneMarkers', () => {
     expect(last.text).toMatch(/^Sell the house and move.*…$/);
     expect(last.text.length).toBeLessThan(long.length);
     expect(last.leftOfLine).toBe(true);
+  });
+
+  test('a label left of its line ends at the line, and a shortened one has its full name as a tooltip', () => {
+    const { container } = render(
+      <svg>
+        <MilestoneLabel
+          viewBox={{ x: 500, y: 5 }}
+          marker={{ year: 2099, text: 'Sell the…', fullText: 'Sell the house', row: 1, leftOfLine: true }}
+        />
+      </svg>
+    );
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    const label = container.querySelector('text')!;
+    expect(label.getAttribute('text-anchor')).toBe('end');
+    expect(Number(label.getAttribute('x'))).toBeLessThan(500);
+    expect(Number(label.getAttribute('y'))).toBe(5 + 14 + 16 * 2);
+    // eslint-disable-next-line testing-library/no-node-access
+    expect(label.querySelector('title')?.textContent).toBe('Sell the house');
   });
 
   test('a label with no room in any row is left out, but its line is still drawn', () => {

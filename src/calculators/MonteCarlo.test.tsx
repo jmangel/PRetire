@@ -24,7 +24,7 @@ const jobsFormData = (
 describe('parseChartMilestones', () => {
   test('reads each named milestone that has a date, as its year', () => {
     const formData = new FormData();
-    [['Kids start college', '2035-09-01'], ['No date yet', ''], ['', '2040-01-01']].forEach(([name, date]) => {
+    [['Kids start college', '2035-09-01'], ['No date yet', ''], ['Bad date', 'abc'], ['', '2040-01-01']].forEach(([name, date]) => {
       formData.append('milestones[][name]', name);
       formData.append('milestones[][date]', date);
     });
