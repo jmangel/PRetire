@@ -7,8 +7,10 @@ import {
   Tooltip,
   Line,
   ReferenceLine,
+  ReferenceArea,
 } from "recharts";
 import { MonteCarloResult } from "../calculators/PlanInputs";
+import { ChartMilestone } from "../calculators/MonteCarlo";
 import { useMemo } from "react";
 import { axisDollarFormatter, compactDollarFormatter } from "./MonteCarloForm";
 import { CHART_CONTAINER_WIDTH, CHART_SIDE_MARGINS, CHART_Y_AXIS_WIDTH } from "./chartLayout";
@@ -235,6 +237,61 @@ export const visibleYValuesFor = (
     ...(entry.readyLine !== undefined && !(logScale && index === chartData.length - 1) ? [entry.readyLine] : []),
   ]);
 
+/**
+ * One marker per year that has milestones, with their names, for the years
+ * the chart shows. Each takes the next label row, so labels of nearby years
+ * don't overlap as often.
+ */
+export const milestoneMarkers = (milestones: ChartMilestone[], years: number[]) => {
+  const shown = new Set(years);
+  const namesByYear = new Map<number, string[]>();
+  milestones
+    .filter(({ year }) => shown.has(year))
+    .sort((a, b) => a.year - b.year)
+    .forEach(({ name, year }) => {
+      namesByYear.set(year, [...(namesByYear.get(year) ?? []), name.trim() || 'Unnamed milestone']);
+    });
+  const lastIndex = Math.max(1, years.length - 1);
+  return Array.from(namesByYear, ([year, names], index) => ({
+    year,
+    label: names.join(', '),
+    row: index % MILESTONE_LABEL_ROWS,
+    // In the right quarter of the chart, the label goes left of its line, so
+    // it doesn't run off the edge.
+    leftOfLine: years.indexOf(year) / lastIndex > 0.75,
+  }));
+};
+
+// The retirement marker's label takes the top row; milestones use the rows under it.
+const MILESTONE_LABEL_ROWS = 3;
+const LABEL_ROW_HEIGHT = 16;
+const MILESTONE_COLOR = '#6f42c1';
+const READY_RANGE_COLOR = '#198754';
+
+/** A milestone's name, next to its line, in its own row. */
+const MilestoneLabel = ({
+  viewBox,
+  value,
+  row,
+  leftOfLine,
+}: {
+  viewBox?: { x: number; y: number };
+  value?: string;
+  row: number;
+  leftOfLine: boolean;
+}) =>
+  viewBox ? (
+    <text
+      x={viewBox.x + (leftOfLine ? -4 : 4)}
+      y={viewBox.y + 14 + LABEL_ROW_HEIGHT * (row + 1)}
+      textAnchor={leftOfLine ? 'end' : 'start'}
+      fill={MILESTONE_COLOR}
+      fontSize={12}
+    >
+      {value}
+    </text>
+  ) : null;
+
 // The ready line's and steady-returns path's fixed colors.
 const READY_LINE_COLOR = '#198754';
 const DETERMINISTIC_COLOR = '#c98500';
@@ -397,8 +454,8 @@ export const toPercentilesEntry = (entry: Record<string, number>): PercentilesCh
   return newEntry;
 };
 
-const MonteCarloGraph = (props: { results: MonteCarloResult[], deterministicResult?: MonteCarloResult, inflationAdjusted: boolean, onlyShowPercentiles: boolean, excludeMinMax: boolean, onlyShowDeterministicLine: boolean, readyLine?: ReadyLineSeries, plannedRetirementYear?: number, retirementLabel?: string, logScale?: boolean, syncId?: string }) => {
-  const { results, deterministicResult, inflationAdjusted, onlyShowPercentiles, excludeMinMax, onlyShowDeterministicLine, readyLine, plannedRetirementYear, retirementLabel = 'Planned retirement', logScale = false, syncId } = props;
+const MonteCarloGraph = (props: { results: MonteCarloResult[], deterministicResult?: MonteCarloResult, inflationAdjusted: boolean, onlyShowPercentiles: boolean, excludeMinMax: boolean, onlyShowDeterministicLine: boolean, readyLine?: ReadyLineSeries, plannedRetirementYear?: number, retirementLabel?: string, logScale?: boolean, syncId?: string, milestones?: ChartMilestone[], readyRange?: [number, number] }) => {
+  const { results, deterministicResult, inflationAdjusted, onlyShowPercentiles, excludeMinMax, onlyShowDeterministicLine, readyLine, plannedRetirementYear, retirementLabel = 'Planned retirement', logScale = false, syncId, milestones = [], readyRange } = props;
 
   const yearEntries = useMemo(
     () => collectBalancesByYear(results, deterministicResult, inflationAdjusted ? 'inflationAdjustedBalance' : 'balance'),
@@ -501,6 +558,10 @@ const MonteCarloGraph = (props: { results: MonteCarloResult[], deterministicResu
   const showPlannedRetirement =
     plannedRetirementYear !== undefined &&
     chartData.some((entry) => entry.year === plannedRetirementYear);
+  const chartYears = useMemo(() => chartData.map((entry) => entry.year), [chartData]);
+  const markers = useMemo(() => milestoneMarkers(milestones, chartYears), [milestones, chartYears]);
+  const showReadyRange =
+    readyRange !== undefined && readyRange[0] < readyRange[1] && readyRange.every((year) => chartYears.includes(year));
 
   const [linearYTicks, linearDomain] = useNiceRechartsTicks(
     visibleYValues,
@@ -536,6 +597,10 @@ const MonteCarloGraph = (props: { results: MonteCarloResult[], deterministicResu
           width={CHART_Y_AXIS_WIDTH}
           allowDataOverflow={true}
         />
+        {showReadyRange && (
+          // Where the middle half of futures are ready, as on the ready-year bars.
+          <ReferenceArea x1={readyRange![0]} x2={readyRange![1]} fill={READY_RANGE_COLOR} fillOpacity={0.08} />
+        )}
         <Tooltip content={tooltip} />
         {visibleLineKeys.map((key, index) => (
           <Line
@@ -557,6 +622,15 @@ const MonteCarloGraph = (props: { results: MonteCarloResult[], deterministicResu
             label={{ value: retirementLabel, position: 'insideTopLeft', fill: '#6c757d' }}
           />
         )}
+        {markers.map(({ year, label, row, leftOfLine }) => (
+          <ReferenceLine
+            key={`milestone-${year}`}
+            x={year}
+            stroke={MILESTONE_COLOR}
+            strokeDasharray="2 3"
+            label={<MilestoneLabel value={label} row={row} leftOfLine={leftOfLine} />}
+          />
+        ))}
         {readyLinePoints > 0 && (
           <Line
             type="monotone"

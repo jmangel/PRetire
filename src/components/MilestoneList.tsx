@@ -19,8 +19,8 @@ export const newMilestoneId = (milestones: Milestone[]) => {
 /**
  * Named milestones, like "Alex retires" or "Kids start college". Income
  * ends and life event dates can pick one instead of a date, so editing a
- * milestone's date moves every row on it. These fields aren't submitted:
- * each row submits its milestone's date.
+ * milestone's date moves every row on it. The simulation doesn't read these
+ * fields (each row submits its milestone's date); the chart marks them.
  */
 const MilestoneList = ({ milestones, onChange, onRemove }: Props) => {
   const update = (index: number, changes: Partial<Milestone>) =>
@@ -34,6 +34,7 @@ const MilestoneList = ({ milestones, onChange, onRemove }: Props) => {
         <Row key={milestone.id} className="align-items-center g-2 mb-3 mb-sm-1">
           <Col xs={12} sm={5}>
             <Form.Control
+              name="milestones[][name]"
               aria-label={`Milestone ${index + 1} name`}
               placeholder="Kids start college"
               value={milestone.name}
@@ -43,6 +44,7 @@ const MilestoneList = ({ milestones, onChange, onRemove }: Props) => {
           <Col xs={8} sm={4}>
             <Form.Control
               type="date"
+              name="milestones[][date]"
               aria-label={`Milestone ${index + 1} date`}
               value={milestone.date}
               onChange={(event) => update(index, { date: event.target.value })}

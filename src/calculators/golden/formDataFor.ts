@@ -28,6 +28,10 @@ export const formDataFor = (settings: MonteCarloSettings) => {
     formData.append('retirement[noLaterThan]', retirement.noLaterThan);
   }
   formData.append('retirement[confidence]', retirement.confidence);
+  settings.milestones.forEach((milestone) => {
+    formData.append('milestones[][name]', milestone.name);
+    formData.append('milestones[][date]', milestone.date);
+  });
 
   const atLeastOne = <T,>(rows: T[], blank: T) => (rows.length > 0 ? rows : [blank]);
 

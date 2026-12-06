@@ -1,4 +1,4 @@
-import run, { alreadyRetiredDate, incomeEnd, parseConfidence, parseJobs, parseLifeEvents, parsePlanInputs, parseRetirementMode } from './MonteCarlo';
+import run, { alreadyRetiredDate, incomeEnd, parseChartMilestones, parseConfidence, parseJobs, parseLifeEvents, parsePlanInputs, parseRetirementMode } from './MonteCarlo';
 
 const jobsFormData = (
   jobs: Array<{ income: string; adjustForInflation: boolean; endKind?: string; endDate?: string; endsSooner?: boolean }>
@@ -20,6 +20,21 @@ const jobsFormData = (
   });
   return formData;
 };
+
+describe('parseChartMilestones', () => {
+  test('reads each named milestone that has a date, as its year', () => {
+    const formData = new FormData();
+    [['Kids start college', '2035-09-01'], ['No date yet', ''], ['', '2040-01-01']].forEach(([name, date]) => {
+      formData.append('milestones[][name]', name);
+      formData.append('milestones[][date]', date);
+    });
+    expect(parseChartMilestones(formData)).toEqual([
+      { name: 'Kids start college', year: 2035 },
+      { name: '', year: 2040 },
+    ]);
+    expect(parseChartMilestones(new FormData())).toEqual([]);
+  });
+});
 
 describe('parseJobs', () => {
   test('keeps each inflation toggle on its own job when an earlier one is off', () => {

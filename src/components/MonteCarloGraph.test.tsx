@@ -5,6 +5,7 @@ import MonteCarloGraph, {
   LOG_SCALE_FLOOR,
   logScaleTicks,
   logTickLabel,
+  milestoneMarkers,
   collectBalancesByYear,
   computeBaseTooltipData,
   computeYearExtents,
@@ -144,7 +145,11 @@ describe('MonteCarloGraph', () => {
       monthlyExpenses: 0,
       inflationAdjustedMonthlyExpenses: 0,
     }));
-  const renderGraph = (readyLine: ReadyLineSeries, plannedRetirementYear?: number) =>
+  const renderGraph = (
+    readyLine: ReadyLineSeries,
+    plannedRetirementYear?: number,
+    extra: Partial<Parameters<typeof MonteCarloGraph>[0]> = {}
+  ) =>
     render(
       <MonteCarloGraph
         results={[result([100, 200, 300, 400]), result([150, 250, 350, 450])]}
@@ -154,6 +159,7 @@ describe('MonteCarloGraph', () => {
         onlyShowDeterministicLine={false}
         readyLine={readyLine}
         plannedRetirementYear={plannedRetirementYear}
+        {...extra}
       />
     );
   // The chart's SVG parts have no roles or labels to query by, so these
@@ -181,6 +187,52 @@ describe('MonteCarloGraph', () => {
     renderGraph(line(), 2050);
 
     expect(screen.queryByText('Planned retirement')).not.toBeInTheDocument();
+  });
+
+  test('marks milestones on the chart, by name, and shades the middle half of ready years', () => {
+    const { container } = renderGraph(line(), undefined, {
+      milestones: [
+        { name: 'Kids start college', year: 2031 },
+        { name: 'Too late', year: 2050 },
+      ],
+      readyRange: [2031, 2033],
+    });
+
+    expect(screen.getByText('Kids start college')).toBeInTheDocument();
+    expect(screen.queryByText('Too late')).not.toBeInTheDocument();
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    expect(container.querySelector('.recharts-reference-area')).toBeInTheDocument();
+  });
+
+  test('shades no ready years when that range is not on the chart', () => {
+    const { container } = renderGraph(line(), undefined, { readyRange: [2031, 2050] });
+
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    expect(container.querySelector('.recharts-reference-area')).not.toBeInTheDocument();
+  });
+});
+
+describe('milestoneMarkers', () => {
+  test('one marker per year on the chart, with every name that year, in label rows', () => {
+    expect(
+      milestoneMarkers(
+        [
+          { name: 'B', year: 2032 },
+          { name: 'A', year: 2031 },
+          { name: '', year: 2031 },
+          { name: 'C', year: 2033 },
+          { name: 'D', year: 2034 },
+          { name: 'Off the chart', year: 2099 },
+        ],
+        [2030, 2031, 2032, 2033, 2034]
+      )
+    ).toEqual([
+      { year: 2031, label: 'A, Unnamed milestone', row: 0, leftOfLine: false },
+      { year: 2032, label: 'B', row: 1, leftOfLine: false },
+      { year: 2033, label: 'C', row: 2, leftOfLine: false },
+      // In the right quarter of the chart, so its label is left of its line.
+      { year: 2034, label: 'D', row: 0, leftOfLine: true },
+    ]);
   });
 });
 
