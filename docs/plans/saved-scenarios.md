@@ -240,6 +240,16 @@ there are enough tags for it to matter.
   back that browser's older settings.
 - Check the shape of each item in imported settings, so a hand-edited file
   can't crash the form (single-file import already had this weakness).
+  Built: `settingsProblem` in `src/calculators/Settings.ts` checks each
+  field's type and each item of the lists (income, life events, milestones,
+  asset classes), allowing fields older files lack. Import refuses a file and
+  says what is wrong (for example: Income 1: "end.date" should be text).
+  Restoring a backup gets the same check: it leaves out the scenarios that
+  fail and says how many. (John chose this over the looser check, knowing
+  that a scenario saved before the check with a value of the wrong type is
+  then left out of a restore.) Scenarios already saved in the browser keep
+  the older, looser check when they load, so none disappear from the
+  library.
 
 ## Open questions
 
