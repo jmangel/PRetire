@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import MonteCarloForm, { axisDollarFormatter, compactDollarFormatter } from './MonteCarloForm';
-import { JOB_FIELD_NAMES, parseJobs } from '../calculators/MonteCarlo';
+import { JOB_FIELD_NAMES, parseJobs, simulationStartYear } from '../calculators/MonteCarlo';
 import { STORAGE_KEY } from '../savedScenarios';
 import { settingsFingerprint } from '../resultSummary';
 
@@ -73,7 +73,7 @@ describe('MonteCarloForm and parseJobs', () => {
 
   test('each inflation switch stays with its own job in the submitted form', () => {
     const { form, all } = renderForm();
-    fireEvent.click(screen.getByText('Add an income source'));
+    fireEvent.click(screen.getByText('Add job'));
     fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '60000' } });
     fireEvent.change(all('postTaxAnnualIncome')[1], { target: { value: '25000' } });
 
@@ -84,6 +84,74 @@ describe('MonteCarloForm and parseJobs', () => {
     const jobs = parseJobs(new FormData(form));
     expect(jobs.map((job) => job.postTaxAnnualIncome)).toEqual([60000, 25000]);
     expect(jobs.map((job) => job.adjustForInflation)).toEqual([false, true]);
+  });
+});
+
+describe('MonteCarloForm income buttons and warning', () => {
+  test('"Add job" adds a row that ends at Retirement; "Add other income" one that does not end', () => {
+    const { form } = renderForm();
+    fireEvent.click(screen.getByText('Add job'));
+    fireEvent.click(screen.getByText('Add other income (Social Security, pension, rent)'));
+
+    expect(new FormData(form).getAll('jobs[][endKind]')).toEqual(['retirement', 'retirement', 'never']);
+    const names = Array.from(form.querySelectorAll<HTMLInputElement>('[name="jobs[][name]"]'));
+    expect(names.map((input) => input.placeholder)).toEqual(['Job name', 'Job name', 'Social Security']);
+  });
+
+  // A start year after the plan's first year.
+  const laterYear = simulationStartYear() + 31;
+
+  test('warns when income that starts later ends at Retirement, until it does not end', () => {
+    const { all } = renderForm();
+    const warning = new RegExp(`This income ends when you retire\\. In futures that retire before ${laterYear}, it never pays`);
+    fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '30000' } });
+    fireEvent.change(all('startDate')[0], { target: { value: `${laterYear}-01-01` } });
+    expect(screen.getByText(warning)).toBeInTheDocument();
+
+    fireEvent.change(ends()[0], { target: { value: 'never' } });
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+  });
+
+  test('on a date: warns only when retirement is not after the start', () => {
+    const { all } = renderForm();
+    fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '30000' } });
+    fireEvent.change(all('startDate')[0], { target: { value: `${laterYear}-01-01` } });
+    fireEvent.click(screen.getByLabelText('On a date:'));
+    fireEvent.change(screen.getByLabelText('Retirement date'), { target: { value: `${laterYear - 5}-06-30` } });
+    expect(
+      screen.getByText(new RegExp(`retire on June 30, ${laterYear - 5}, before it starts, so it never pays`))
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Retirement date'), { target: { value: `${laterYear + 5}-01-01` } });
+    expect(screen.queryByText(/never pays/)).not.toBeInTheDocument();
+  });
+
+  test('when ready: warns when the "No later than" date is not after the start', () => {
+    const { all } = renderForm();
+    fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '30000' } });
+    fireEvent.change(all('startDate')[0], { target: { value: `${laterYear}-01-01` } });
+    fireEvent.click(screen.getByLabelText('No later than'));
+    fireEvent.change(screen.getByLabelText('No later than date'), { target: { value: `${laterYear - 5}-06-30` } });
+    const warning = new RegExp(`"No later than" date, June 30, ${laterYear - 5}, before it starts, so it never pays`);
+    expect(screen.getByText(warning)).toBeInTheDocument();
+
+    // Not when "No later than" is off.
+    fireEvent.click(screen.getByLabelText('No later than'));
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`In futures that retire before ${laterYear}`))).toBeInTheDocument();
+  });
+
+  test('warns about an imported row too', async () => {
+    const readExport = captureExport();
+    const { form } = renderForm();
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+    settings.jobs = [
+      { ...settings.jobs[0], postTaxAnnualIncome: '30000', startDate: `${laterYear}-01-01`, end: { kind: 'retirement' } },
+    ];
+
+    importSettings(form, settings);
+    expect(await screen.findByText(new RegExp(`In futures that retire before ${laterYear}, it never pays`))).toBeInTheDocument();
   });
 });
 
@@ -150,7 +218,7 @@ describe('MonteCarloForm settings export and import', () => {
   test('inflation switches export as true/false and import back to their own jobs', async () => {
     const readExport = captureExport();
     const { form, all } = renderForm();
-    fireEvent.click(screen.getByText('Add an income source'));
+    fireEvent.click(screen.getByText('Add job'));
     await waitFor(() => expect(all('adjustForInflation')).toHaveLength(2));
     fireEvent.click(all('adjustForInflation')[0]);
 
@@ -170,8 +238,8 @@ describe('MonteCarloForm settings export and import', () => {
   test('when each income ends survives exporting and importing', async () => {
     const readExport = captureExport();
     const { form, all } = renderForm();
-    fireEvent.click(screen.getByText('Add an income source'));
-    fireEvent.click(screen.getByText('Add an income source'));
+    fireEvent.click(screen.getByText('Add job'));
+    fireEvent.click(screen.getByText('Add job'));
     await waitFor(() => expect(ends()).toHaveLength(3));
     fireEvent.click(screen.getAllByLabelText('Or on a date if sooner')[0]);
     fireEvent.change(screen.getAllByLabelText('Ends: earlier date')[0], { target: { value: '2040-06-01' } });
@@ -532,7 +600,7 @@ describe('MonteCarloForm saved scenarios', () => {
 
   test('a scenario with more income sources runs only once its rows are filled', async () => {
     const view = renderForm();
-    fireEvent.click(screen.getByText('Add an income source'));
+    fireEvent.click(screen.getByText('Add job'));
     await waitFor(() => expect(view.all('postTaxAnnualIncome')).toHaveLength(2));
     fireEvent.change(view.all('postTaxAnnualIncome')[1], { target: { value: '25000' } });
     saveAs('Two jobs');
