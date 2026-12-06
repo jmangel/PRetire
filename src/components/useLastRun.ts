@@ -61,13 +61,17 @@ export const useLastRun = ({ fetcher, formId, readSettings, onRunFinished }: {
       running.current.started = true;
       return;
     }
-    // Still idle from before this submit: the previous run's results can
-    // land in the same update as a pick that starts a new run.
-    if (!running.current.started) return;
-    const { settings, dataBefore } = running.current;
+    const { settings, dataBefore, started } = running.current;
+    // No new results since the submit. If the fetcher was busy with it, the
+    // run failed. If not, it hasn't started yet: the previous run's results
+    // can land in the same update as a pick that starts a new run.
+    if (!fetcher.data || fetcher.data === dataBefore) {
+      if (started) running.current = null;
+      return;
+    }
+    // New results are this run's, even if the page never showed it as
+    // running: a quick run can start and finish within one update.
     running.current = null;
-    // No new results means the run failed.
-    if (!fetcher.data || fetcher.data === dataBefore) return;
     last.current = { settings, response: fetcher.data as MonteCarloResponse };
     latest.current.onRunFinished();
   }, [fetcher.state, fetcher.data]);
