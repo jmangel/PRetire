@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import MonteCarloForm, { axisDollarFormatter, compactDollarFormatter } from './MonteCarloForm';
-import { JOB_FIELD_NAMES, parseJobs } from '../calculators/MonteCarlo';
+import { JOB_FIELD_NAMES, parseJobs, simulationStartYear } from '../calculators/MonteCarlo';
 import { STORAGE_KEY } from '../savedScenarios';
 import { settingsFingerprint } from '../resultSummary';
 
@@ -98,11 +98,14 @@ describe('MonteCarloForm income buttons and warning', () => {
     expect(names.map((input) => input.placeholder)).toEqual(['Job name', 'Job name', 'Social Security']);
   });
 
+  // A start year after the plan's first year.
+  const laterYear = simulationStartYear() + 31;
+
   test('warns when income that starts later ends at Retirement, until it does not end', () => {
     const { all } = renderForm();
-    const warning = /This income ends when you retire\. In futures that retire before 2058, it never pays/;
+    const warning = new RegExp(`This income ends when you retire\\. In futures that retire before ${laterYear}, it never pays`);
     fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '30000' } });
-    fireEvent.change(all('startDate')[0], { target: { value: '2058-01-01' } });
+    fireEvent.change(all('startDate')[0], { target: { value: `${laterYear}-01-01` } });
     expect(screen.getByText(warning)).toBeInTheDocument();
 
     fireEvent.change(ends()[0], { target: { value: 'never' } });
@@ -126,10 +129,12 @@ describe('MonteCarloForm income buttons and warning', () => {
     const { form } = renderForm();
     fireEvent.click(screen.getByText('Export settings'));
     const settings = await readExport();
-    settings.jobs = [{ ...settings.jobs[0], postTaxAnnualIncome: '30000', startDate: '2058-01-01', end: { kind: 'retirement' } }];
+    settings.jobs = [
+      { ...settings.jobs[0], postTaxAnnualIncome: '30000', startDate: `${laterYear}-01-01`, end: { kind: 'retirement' } },
+    ];
 
     importSettings(form, settings);
-    expect(await screen.findByText(/In futures that retire before 2058, it never pays/)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(`In futures that retire before ${laterYear}, it never pays`))).toBeInTheDocument();
   });
 });
 

@@ -1000,13 +1000,13 @@ const MonteCarloForm = ({
                       retirementDate,
                       planStart,
                     });
-                    return warning ? (
-                      <Col xs={12}>
-                        <div className="text-warning-emphasis small" role="status">
-                          {warning}
-                        </div>
+                    // The live region stays on the page, so screen readers
+                    // read out the text when it appears.
+                    return (
+                      <Col xs={12} aria-live="polite">
+                        {warning && <div className="text-warning-emphasis small">{warning}</div>}
                       </Col>
-                    ) : null;
+                    );
                   })()}
                 </Row>
               )}
