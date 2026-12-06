@@ -155,6 +155,14 @@ const scenarioNames = fs
   .map((file) => file.replace(/\.json$/, ''))
   .sort();
 
+const readScenario = (name: string): SavedSettings =>
+  JSON.parse(fs.readFileSync(path.join(SCENARIOS_DIR, `${name}.json`), 'utf8'));
+
+const runScenario = (settings: SavedSettings) => {
+  const plan = parsePlanInputs(formDataFor(migrateSettings(settings)));
+  return simulatePlan({ ...plan, futures: FUTURES, sequences: SEQUENCES });
+};
+
 describe('golden plans', () => {
   const realRandom = Math.random;
 
@@ -187,11 +195,7 @@ describe('golden plans', () => {
   });
 
   test.each(scenarioNames)('%s', (name) => {
-    const settings: SavedSettings = JSON.parse(
-      fs.readFileSync(path.join(SCENARIOS_DIR, `${name}.json`), 'utf8')
-    );
-    const plan = parsePlanInputs(formDataFor(migrateSettings(settings)));
-    const actual = summarize(simulatePlan({ ...plan, futures: FUTURES, sequences: SEQUENCES }));
+    const actual = summarize(runScenario(readScenario(name)));
     const expectedPath = path.join(EXPECTED_DIR, `${name}.json`);
 
     if (UPDATE) {
@@ -205,5 +209,22 @@ describe('golden plans', () => {
     }
     const expected = JSON.parse(fs.readFileSync(expectedPath, 'utf8'));
     expect(differences(JSON.parse(JSON.stringify(actual)), expected)).toEqual([]);
+  });
+
+  // Life events at Retirement happened before a plan that's already retired
+  // starts, so they must not change its results. (A retirement date on the
+  // first day of the plan would make them happen in its first year.)
+  test('already retired: life events at Retirement do not happen', () => {
+    const settings = migrateSettings(readScenario('already-retired-life-event-at-retirement'));
+    const atRetirement = settings.life_events.filter((event) => event.on.kind === 'retirement');
+    expect(atRetirement.some((event) => Number(event.balanceChange) !== 0)).toBe(true);
+
+    const withEvents = summarize(runScenario(settings));
+    Math.random = seededRandom(SEED);
+    const withoutEvents = summarize(runScenario({
+      ...settings,
+      life_events: settings.life_events.filter((event) => event.on.kind !== 'retirement'),
+    }));
+    expect(withEvents).toEqual(withoutEvents);
   });
 });
