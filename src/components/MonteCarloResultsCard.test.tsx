@@ -133,17 +133,17 @@ describe('MonteCarloResultsCard', () => {
 
   test('says what the shaded years and the milestone lines on the balance chart are', () => {
     const data = simulatePlan(plan('ready'));
-    render(<CardWithSuccessRate data={{ ...data, milestones: [{ name: 'Kids start college', year: startYear + 5 }] }} />);
+    render(<CardWithSuccessRate data={{ ...data, milestones: [{ name: 'Kids start college', date: `${startYear + 5}-09-01`, year: startYear + 5 }] }} />);
     expect(
       screen.getByText(
-        'The shaded years are where the middle half of these futures are ready. Purple dotted lines are your milestones.'
+        `The shaded years are where the middle half of these futures are ready. Purple dotted lines are your milestones: Kids start college (${startYear + 5}).`
       )
     ).toBeInTheDocument();
   });
 
   test('a fixed date has no shaded years, and milestones off the chart get no note', () => {
     const data = simulatePlan(plan('date'));
-    render(<CardWithSuccessRate data={{ ...data, milestones: [{ name: 'Too late', year: startYear + 100 }] }} />);
+    render(<CardWithSuccessRate data={{ ...data, milestones: [{ name: 'Too late', date: `${startYear + 100}-01-01`, year: startYear + 100 }] }} />);
     expect(screen.queryByText(/shaded years are where/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Purple dotted lines/)).not.toBeInTheDocument();
   });

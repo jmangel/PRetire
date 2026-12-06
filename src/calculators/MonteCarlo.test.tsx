@@ -29,8 +29,8 @@ describe('parseChartMilestones', () => {
       formData.append('milestones[][date]', date);
     });
     expect(parseChartMilestones(formData)).toEqual([
-      { name: 'Kids start college', year: 2035 },
-      { name: '', year: 2040 },
+      { name: 'Kids start college', date: '2035-09-01', year: 2035 },
+      { name: '', date: '2040-01-01', year: 2040 },
     ]);
     expect(parseChartMilestones(new FormData())).toEqual([]);
   });

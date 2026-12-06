@@ -162,10 +162,16 @@ const MonteCarloResultsCard = ({
 
   if (!response || response.results.length === 0) return null;
 
+  // Every milestone on the chart, by date: on a phone, some lines have no room for a label.
+  const chartMilestones = (response.milestones ?? [])
+    .filter(({ year }) => year >= response.startYear && year <= response.endYear)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const markerNote = [
     readyRange && 'The shaded years are where the middle half of these futures are ready.',
-    response.milestones?.some(({ year }) => year >= response.startYear && year <= response.endYear) &&
-      'Purple dotted lines are your milestones.',
+    chartMilestones.length > 0 &&
+      `Purple dotted lines are your milestones: ${chartMilestones
+        .map(({ name, year }) => `${name.trim() || 'Unnamed milestone'} (${year})`)
+        .join(', ')}.`,
   ]
     .filter(Boolean)
     .join(' ');

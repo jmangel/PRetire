@@ -156,7 +156,7 @@ export const parsePlanInputs = (formData: FormData): PlanInputs => {
 };
 
 /** A named milestone, as the chart marks it. */
-export type ChartMilestone = { name: string; year: number };
+export type ChartMilestone = { name: string; date: string; year: number };
 
 /** The named milestones the form submitted, without the ones that have no date. */
 export const parseChartMilestones = (formData: FormData): ChartMilestone[] => {
@@ -166,7 +166,7 @@ export const parseChartMilestones = (formData: FormData): ChartMilestone[] => {
     .map(String)
     .flatMap((date, index) => {
       const year = new Date(date).getUTCFullYear();
-      return date !== '' && Number.isFinite(year) ? [{ name: names[index] ?? '', year }] : [];
+      return date !== '' && Number.isFinite(year) ? [{ name: names[index] ?? '', date, year }] : [];
     });
 };
 
