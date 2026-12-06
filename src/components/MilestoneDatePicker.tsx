@@ -47,7 +47,8 @@ const formatDate = (date: string) => {
 /** A milestone as the pickers list it: its name, and its date if it has one. */
 export const milestoneLabel = ({ name, date }: Milestone) => {
   const shown = name.trim() || 'Unnamed milestone';
-  return date ? `${shown} (${formatDate(date)})` : shown;
+  // Without a date, a row on it gets no date: say so.
+  return `${shown} (${date ? formatDate(date) : 'no date yet'})`;
 };
 
 type Props = {

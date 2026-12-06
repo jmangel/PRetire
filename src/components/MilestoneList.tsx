@@ -30,7 +30,8 @@ const MilestoneList = ({ milestones, onChange, onRemove }: Props) => {
     <Form.Group>
       <Form.Label as="legend" className="fs-6 mb-1">Milestones</Form.Label>
       {milestones.map((milestone, index) => (
-        <Row key={milestone.id} className="align-items-center g-2 mb-1">
+        // On a phone each milestone stacks, so more space between them.
+        <Row key={milestone.id} className="align-items-center g-2 mb-3 mb-sm-1">
           <Col xs={12} sm={5}>
             <Form.Control
               aria-label={`Milestone ${index + 1} name`}

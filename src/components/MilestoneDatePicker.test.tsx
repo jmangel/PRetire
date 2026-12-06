@@ -97,7 +97,7 @@ describe('MilestoneDatePicker', () => {
     expect(optionTexts()).toEqual([
       'Retirement',
       'Alex retires (July 1, 2040)',
-      'Unnamed milestone',
+      'Unnamed milestone (no date yet)',
       'January 1, 2035',
       "Doesn't end",
     ]);

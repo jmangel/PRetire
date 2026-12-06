@@ -1,4 +1,4 @@
-import { MonteCarloSettings, SavedSettings, hasKnownSettingsVersion, migrateSettings } from './Settings';
+import { MonteCarloSettings, SavedSettings, hasKnownSettingsVersion, migrateSettings, withMilestoneDates } from './Settings';
 
 const job = (fields: Record<string, unknown>) => ({
   name: '',
@@ -32,6 +32,15 @@ describe('migrateSettings', () => {
 
     const withMilestones = { ...current, milestones: [{ id: 'm1', name: 'Alex retires', date: '2040-07-01' }] };
     expect(migrateSettings(withMilestones)).toEqual(withMilestones);
+  });
+
+  test("doesn't throw on an edited file with a row that has no end or date", () => {
+    const file = settingsWith([{ name: 'A', postTaxAnnualIncome: '1', adjustForInflation: true, startDate: '' }], {
+      version: 2,
+      retirement: { mode: 'ready', confidence: '85', date: '', noLaterThan: '' },
+      life_events: [{ name: 'B', balanceChange: '0', monthlyExpensesChange: '0' }],
+    });
+    expect(() => withMilestoneDates(file)).not.toThrow();
   });
 
   test('keeps rows on a milestone the file has, and gives a blank date to rows on one it lacks', () => {

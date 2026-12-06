@@ -187,10 +187,27 @@ describe('MonteCarloForm named milestones', () => {
     fireEvent.change(screen.getByLabelText('Milestone 1 date'), { target: { value: '2035-09-01' } });
     fireEvent.change(ends()[0], { target: { value: 'milestone:m1' } });
 
+    fireEvent.change(lifeEventDate(), { target: { value: 'milestone:m1' } });
+
     fireEvent.click(screen.getByLabelText('Remove milestone 1'));
     expect(screen.queryByLabelText('Milestone 1 date')).not.toBeInTheDocument();
     expect(ends()[0].value).toBe('date');
-    expect(new FormData(form).getAll('jobs[][endDate]')).toEqual(['2035-09-01']);
+    expect(lifeEventDate().value).toBe('date');
+    const data = new FormData(form);
+    expect(data.getAll('jobs[][endDate]')).toEqual(['2035-09-01']);
+    expect(data.getAll('life_events[][date]')).toEqual(['2035-09-01']);
+  });
+
+  test('a new milestone gets an id no other milestone has', () => {
+    renderForm();
+    fireEvent.click(screen.getByText('Add milestone'));
+    fireEvent.click(screen.getByText('Add milestone'));
+    fireEvent.change(screen.getByLabelText('Milestone 2 name'), { target: { value: 'Second' } });
+    fireEvent.click(screen.getByLabelText('Remove milestone 1'));
+    fireEvent.click(screen.getByText('Add milestone'));
+    // "Second" is m2, so the new one can't be m2 too.
+    const values = Array.from(ends()[0].options).map((option) => option.value);
+    expect(values.filter((value) => value.startsWith('milestone:'))).toEqual(['milestone:m2', 'milestone:m3']);
   });
 
   test('exports milestones and the rows on them, and imports them back', async () => {

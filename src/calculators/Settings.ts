@@ -159,9 +159,9 @@ export const withMilestoneDates = (saved: SavedSettings): Omit<MonteCarloSetting
   const onDate = (id: string) => ({ kind: 'date' as const, date: milestoneDate(milestones, id) });
   return {
     ...settings,
-    jobs: settings.jobs.map((job) => (job.end.kind === 'milestone' ? { ...job, end: onDate(job.end.id) } : job)),
+    jobs: settings.jobs.map((job) => (job.end?.kind === 'milestone' ? { ...job, end: onDate(job.end.id) } : job)),
     life_events: settings.life_events.map((event) =>
-      event.on.kind === 'milestone' ? { ...event, on: onDate(event.on.id) } : event
+      event.on?.kind === 'milestone' ? { ...event, on: onDate(event.on.id) } : event
     ),
   };
 };
