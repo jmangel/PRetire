@@ -1,10 +1,11 @@
 import fs from 'fs';
 import path from 'path';
-import { MonteCarloResponse, parsePlanInputs, simulatePlan } from './MonteCarlo';
+import { MonteCarloResponse, RESULTS_VERSION, parsePlanInputs, simulatePlan } from './MonteCarlo';
 import { SavedSettings, migrateSettings } from './Settings';
 import { formDataFor } from './golden/formDataFor';
 import { forcedCause, readyLineAt, readyOutcomes, summarizeReadyYears } from './ReadyLine';
 import { MonteCarloResult } from './PlanInputs';
+import { fnv1a64 } from '../resultSummary';
 
 /*
  * Golden tests: whole saved plans, run the way the app runs them, with the
@@ -22,13 +23,22 @@ import { MonteCarloResult } from './PlanInputs';
  *
  *   UPDATE_GOLDEN=1 CI=true npm test -- Golden
  *
- * and the diff in golden/expected is the change to review.
+ * and the diff in golden/expected is the change to review. Saved scenarios
+ * keep a summary of their last run, marked with RESULTS_VERSION, so a change
+ * to these results must also bump RESULTS_VERSION (in MonteCarlo.tsx), or
+ * old summaries would still show as current. golden/results-version.json
+ * records which version the expected results belong to, and the update
+ * refuses to change or drop a result without a bump. New results (a new key,
+ * or a new scenario) need no bump: no saved summary was made from them.
  */
 
 const GOLDEN_DIR = path.join(__dirname, 'golden');
 const SCENARIOS_DIR = path.join(GOLDEN_DIR, 'scenarios');
 const EXPECTED_DIR = path.join(GOLDEN_DIR, 'expected');
 const UPDATE = process.env.UPDATE_GOLDEN === '1';
+const VERSION_PATH = path.join(GOLDEN_DIR, 'results-version.json');
+const recordedVersion = () =>
+  fs.existsSync(VERSION_PATH) ? JSON.parse(fs.readFileSync(VERSION_PATH, 'utf8')) : undefined;
 
 // The simulation starts the year after today, so this fixes it at 2027.
 const TODAY = new Date('2026-06-15T12:00:00Z');
@@ -149,6 +159,18 @@ const differences = (actual: unknown, expected: unknown, at = ''): string[] => {
   return actual === expected ? [] : [`${at}: ${JSON.stringify(actual)} (expected ${JSON.stringify(expected)})`];
 };
 
+/** Values in `before` that `after` changes or drops. Keys only in `after` are new results, not changes. */
+const changedValues = (after: unknown, before: unknown, at = ''): string[] => {
+  if (before && after && typeof before === 'object' && typeof after === 'object') {
+    return Object.keys(before).flatMap((key) =>
+      changedValues((after as Record<string, unknown>)[key], (before as Record<string, unknown>)[key], `${at}.${key}`)
+    );
+  }
+  return differences(after, before, at).length === 0
+    ? []
+    : [`${at}: was ${JSON.stringify(before)}, now ${JSON.stringify(after)}`];
+};
+
 const scenarioNames = fs
   .readdirSync(SCENARIOS_DIR)
   .filter((file) => file.endsWith('.json'))
@@ -199,6 +221,19 @@ describe('golden plans', () => {
     const expectedPath = path.join(EXPECTED_DIR, `${name}.json`);
 
     if (UPDATE) {
+      // Each plan refuses on its own, before writing anything, so running the
+      // update again or for one plan (-t) can't slip a change past it.
+      if (fs.existsSync(expectedPath)) {
+        const before = JSON.parse(fs.readFileSync(expectedPath, 'utf8'));
+        const changed = changedValues(JSON.parse(JSON.stringify(actual)), before).map((at) => at.slice(1));
+        if (changed.length > 0 && recordedVersion()?.resultsVersion === RESULTS_VERSION) {
+          throw new Error(
+            `The golden results for ${name} changed (${changed.slice(0, 3).join('; ')}${changed.length > 3 ? '; …' : ''}), ` +
+              'so saved summaries from before are out of date. ' +
+              'Bump RESULTS_VERSION in calculators/MonteCarlo.tsx, then run the update again.'
+          );
+        }
+      }
       fs.mkdirSync(EXPECTED_DIR, { recursive: true });
       fs.writeFileSync(expectedPath, JSON.stringify(actual, null, 2) + '\n');
       return;
@@ -226,5 +261,34 @@ describe('golden plans', () => {
       life_events: settings.life_events.filter((event) => event.on.kind !== 'retirement'),
     }));
     expect(withEvents).toEqual(withoutEvents);
+  });
+
+  // Runs after the plans, so an update has already written their results.
+  test('RESULTS_VERSION goes up when the golden results change', () => {
+    const recorded = recordedVersion();
+    const expectedHash = fnv1a64(
+      fs
+        .readdirSync(EXPECTED_DIR)
+        .filter((file) => file.endsWith('.json'))
+        .sort()
+        .map((file) => `${file}\n${fs.readFileSync(path.join(EXPECTED_DIR, file), 'utf8')}`)
+        .join('\n')
+    );
+
+    if (UPDATE) {
+      // The plans have refused any change without a bump, so record what's there.
+      fs.writeFileSync(VERSION_PATH, JSON.stringify({ resultsVersion: RESULTS_VERSION, expectedHash }, null, 2) + '\n');
+      return;
+    }
+
+    if (!recorded) throw new Error('No golden/results-version.json. Run with UPDATE_GOLDEN=1 to create it.');
+    if (recorded.expectedHash !== expectedHash) {
+      throw new Error('golden/expected changed without UPDATE_GOLDEN=1. Bump RESULTS_VERSION, then run the update.');
+    }
+    if (recorded.resultsVersion !== RESULTS_VERSION) {
+      throw new Error(
+        `RESULTS_VERSION is ${RESULTS_VERSION}, but the golden results are for version ${recorded.resultsVersion}. Run with UPDATE_GOLDEN=1 to record it.`
+      );
+    }
   });
 });

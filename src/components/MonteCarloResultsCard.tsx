@@ -6,6 +6,8 @@ import ReadyLineSummary, { readyHeadline } from "./ReadyLineSummary";
 import ReadyYearsChart from "./ReadyYearsChart";
 import { FetcherWithComponents } from "react-router-dom";
 import { MonteCarloResponse } from "../calculators/MonteCarlo";
+import { moneyLasts } from "../calculators/PlanInputs";
+import { wholePercent } from "../resultSummary";
 import { forcedCause, readyFutures, readyLineAt, readyOutcomes, readyYearHistogram, summarizeReadyYears } from "../calculators/ReadyLine";
 
 /** How long the slider must be still before a slow chart redraws. */
@@ -14,16 +16,8 @@ export const SLIDER_SETTLE_MS = 300;
 /** Links hovering a year on the balance chart and the ready-year bars. */
 const BALANCE_AND_READY_YEARS_SYNC_ID = 'balance-and-ready-years';
 
-/**
- * A success rate as a whole-number percentage. It never rounds to 100% while
- * some runs failed, or to 0% while some succeeded.
- */
-export const successPercent = (successes: number, total: number) => {
-  const rounded = Math.round((successes / total) * 100);
-  if (rounded === 100 && successes < total) return 99;
-  if (rounded === 0 && successes > 0) return 1;
-  return rounded;
-};
+/** A success rate as a whole-number percentage, rounded as saved summaries are. */
+export const successPercent = (successes: number, total: number) => wholePercent(successes / total);
 
 /**
  * The value once it has stopped changing for delayMs. Covers mouse, touch,
@@ -164,7 +158,7 @@ const MonteCarloResultsCard = ({
   const cause = readyLineData && forcedCause(readyLineData);
   // With a fixed date, the success rate is for the plan as entered.
   const planResults = response.results;
-  const successes = planResults.filter((result) => result.every(({ balance }) => balance >= 0));
+  const successes = planResults.filter(moneyLasts);
 
   return (
     <Card border="secondary" className="m-2 bg-light">
