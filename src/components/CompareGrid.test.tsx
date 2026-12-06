@@ -353,4 +353,85 @@ describe('CompareGrid', () => {
     renderGrid([{ id: 'x', name: 'x', tags: { dimensions: {}, labels: ['idea'] } }]);
     expect(screen.getByText(/Tag scenarios with a dimension/)).toBeInTheDocument();
   });
+
+  describe('Split by', () => {
+    const career = [
+      scenario('Austin married, BigCo', { Household: 'Married', Location: 'Austin', Career: 'BigCo' }, { rate: 0.95 }),
+      scenario('Lisbon single, BigCo', { Household: 'Single', Location: 'Lisbon', Career: 'BigCo' }, { rate: 0.8 }),
+      scenario('Austin single, Freelance', { Household: 'Single', Location: 'Austin', Career: 'Freelance' }, { rate: 0.7 }),
+      scenario('Austin married, no career', { Household: 'Married', Location: 'Austin' }, { rate: 0.6 }),
+    ];
+    const grids = () => screen.getAllByRole('table').map((table) => table.getAttribute('aria-label'));
+    const renderSplit = () => {
+      const { onLoad, onCreate } = renderGrid(career);
+      fireEvent.change(screen.getByLabelText('Rows'), { target: { value: 'Household' } });
+      fireEvent.change(screen.getByLabelText('Columns'), { target: { value: 'Location' } });
+      return { onLoad, onCreate };
+    };
+
+    test('shows one grid per value of the third dimension, with the same rows and columns', () => {
+      renderSplit();
+      expect(grids()).toEqual(['Compare grid']);
+      // Only the dimension that is neither rows nor columns is offered.
+      expect(within(screen.getByLabelText('Split by')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Nothing', 'Career']);
+      fireEvent.change(screen.getByLabelText('Split by'), { target: { value: 'Career' } });
+      expect(grids()).toEqual(['Compare grid, Career BigCo', 'Compare grid, Career Freelance', 'Compare grid, Career (none)']);
+      screen.getAllByRole('table').forEach((table) => {
+        expect(within(table).getAllByRole('rowheader').map((th) => th.textContent)).toEqual(['Married', 'Single']);
+      });
+      // Each cell holds only its split's scenarios.
+      expect(cell('Household Married, Location Austin, Career BigCo')).toHaveTextContent('95% · 2040Austin married, BigCo');
+      expect(cell('Household Married, Location Austin, Career (none)')).toHaveTextContent('60% · 2040Austin married, no career');
+      expect(cell('Household Single, Location Austin, Career BigCo')).toHaveTextContent(/^—\+ Create$/);
+    });
+
+    test('creating in a split keeps its value, and neighbors come from the same split', () => {
+      const { onCreate } = renderSplit();
+      fireEvent.change(screen.getByLabelText('Split by'), { target: { value: 'Career' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Household Single, Location Austin, Career BigCo' }));
+      const picker = screen.getByLabelText('Create Household: Single, Location: Austin, Career: BigCo');
+      // Austin single, Freelance is in another split, so only the BigCo scenarios are neighbors.
+      expect(within(picker).getAllByRole('button', { name: /^Start from/ }).map((b) => b.getAttribute('aria-label'))).toEqual([
+        'Start from Austin married, BigCo',
+        'Start from Lisbon single, BigCo',
+      ]);
+      fireEvent.click(within(picker).getByRole('button', { name: 'Start from Lisbon single, BigCo' }));
+      expect(onCreate.mock.calls[0][0].tags).toEqual({ dimensions: { Household: 'Single', Location: 'Austin', Career: 'BigCo' }, labels: [] });
+
+      // With no neighbor in its split, the form start gets the split's tag.
+      fireEvent.click(screen.getByRole('button', { name: 'Create Household Married, Location Lisbon, Career Freelance' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Start from the form' }));
+      expect(onCreate.mock.calls[1][0]).toEqual(expect.objectContaining({
+        tags: { dimensions: { Household: 'Married', Location: 'Lisbon', Career: 'Freelance' }, labels: [] },
+      }));
+    });
+
+    test('a "(none)" split adds no tag for it', () => {
+      const { onCreate } = renderSplit();
+      fireEvent.change(screen.getByLabelText('Split by'), { target: { value: 'Career' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Household Single, Location Austin, Career (none)' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Start from Austin married, no career' }));
+      expect(onCreate.mock.calls[0][0].tags).toEqual({ dimensions: { Household: 'Single', Location: 'Austin' }, labels: [] });
+    });
+
+    test('moving the split dimension to rows or columns turns the split off', () => {
+      renderSplit();
+      fireEvent.change(screen.getByLabelText('Split by'), { target: { value: 'Career' } });
+      fireEvent.change(screen.getByLabelText('Columns'), { target: { value: 'Career' } });
+      expect(grids()).toEqual(['Compare grid']);
+      expect(screen.getByLabelText('Split by')).toHaveValue('');
+      // It stays off when Career leaves the columns again.
+      fireEvent.change(screen.getByLabelText('Columns'), { target: { value: 'Location' } });
+      expect(grids()).toEqual(['Compare grid']);
+    });
+
+    test('Swap keeps the split', () => {
+      renderSplit();
+      fireEvent.change(screen.getByLabelText('Split by'), { target: { value: 'Career' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Swap' }));
+      expect(grids()).toHaveLength(3);
+      expect(cell('Location Austin, Household Married, Career BigCo')).toHaveTextContent('Austin married, BigCo');
+    });
+  });
 });
+

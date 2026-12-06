@@ -55,16 +55,24 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad, onCreate }: {
 }) => {
   const names = vocabulary.dimensions.map((d) => d.name);
   // What the user picked; undefined until they do. Columns can be '' for none.
-  const [picked, setPicked] = useState<{ rows?: string; columns?: string }>({});
+  const [picked, setPicked] = useState<{ rows?: string; columns?: string; split?: string }>({});
   // The cell whose list of scenarios is open, by its place in the grid.
   const [openCell, setOpenCell] = useState<string | null>(null);
   // The empty cell a new scenario is being created for.
-  const [creating, setCreating] = useState<{ row: string; column: string } | null>(null);
+  const [creating, setCreating] = useState<{ row: string; column: string; split?: string } | null>(null);
   // Until picked, and when a picked dimension goes away, use the first ones.
   const rows = picked.rows !== undefined && names.includes(picked.rows) ? picked.rows : names[0] ?? '';
   const columnChoices = names.filter((name) => name !== rows);
   const columns =
     picked.columns === '' ? '' : picked.columns !== undefined && columnChoices.includes(picked.columns) ? picked.columns : columnChoices[0] ?? '';
+  // Split by: one grid per value of a third dimension. Off until picked.
+  const splitChoices = names.filter((name) => name !== rows && name !== columns);
+  const split = picked.split && splitChoices.includes(picked.split) ? picked.split : '';
+  // Keeps the split unless the new rows or columns take its dimension.
+  const pick = (next: { rows: string; columns: string }) => {
+    setCreating(null);
+    setPicked({ ...next, split: picked.split === next.rows || picked.split === next.columns ? undefined : picked.split });
+  };
 
   if (!rows) {
     if (creating) setCreating(null);
@@ -86,26 +94,33 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad, onCreate }: {
   };
   const rowValues = axis(rows);
   const columnValues = columns ? axis(columns) : [''];
-  const inCell = (s: GridScenario, rowValue: string, columnValue: string) =>
-    valueOf(s.tags, rows) === rowValue && (!columns || valueOf(s.tags, columns) === columnValue);
+  const splitValues = split ? axis(split) : [''];
+  const inCell = (s: GridScenario, rowValue: string, columnValue: string, splitValue: string) =>
+    valueOf(s.tags, rows) === rowValue &&
+    (!columns || valueOf(s.tags, columns) === columnValue) &&
+    (!split || valueOf(s.tags, split) === splitValue);
   // A filter or a new save can hide or fill the cell being created for; then close the picker.
   const createFor =
     creating &&
     rowValues.includes(creating.row) &&
     columnValues.includes(creating.column) &&
-    !scenarios.some((s) => inCell(s, creating.row, creating.column))
+    splitValues.includes(creating.split ?? '') &&
+    !scenarios.some((s) => inCell(s, creating.row, creating.column, creating.split ?? ''))
       ? creating
       : null;
   // Forget it too, so it does not come back when the cell shows again.
   if (creating && !createFor) setCreating(null);
 
-  const cell = (rowValue: string, columnValue: string) => {
-    const place = columns ? `${rows} ${rowValue}, ${columns} ${columnValue}` : `${rows} ${rowValue}`;
-    const members = scenarios.filter((s) => inCell(s, rowValue, columnValue));
+  const cell = (rowValue: string, columnValue: string, splitValue: string) => {
+    const place =
+      (columns ? `${rows} ${rowValue}, ${columns} ${columnValue}` : `${rows} ${rowValue}`) +
+      (split ? `, ${split} ${splitValue}` : '');
+    const members = scenarios.filter((s) => inCell(s, rowValue, columnValue, splitValue));
     if (members.length === 0) {
       // A "(none)" cell has no tag to give a new scenario.
       const canCreate = rowValue !== NO_VALUE && columnValue !== NO_VALUE;
-      const isCreating = createFor?.row === rowValue && createFor?.column === columnValue;
+      const isCreating =
+        createFor?.row === rowValue && createFor?.column === columnValue && (createFor?.split ?? '') === splitValue;
       return (
         <td
           key={columnValue}
@@ -121,7 +136,7 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad, onCreate }: {
                 variant="link"
                 className="p-0"
                 aria-label={`Create ${place}`}
-                onClick={() => setCreating(isCreating ? null : { row: rowValue, column: columnValue })}
+                onClick={() => setCreating(isCreating ? null : { row: rowValue, column: columnValue, split: splitValue })}
               >
                 + Create
               </Button>
@@ -228,6 +243,29 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad, onCreate }: {
     );
   };
 
+  const grid = (splitValue: string) => (
+    <div style={{ overflowX: 'auto' }}>
+      <table className="w-100" style={{ borderCollapse: 'separate', borderSpacing: '4px', minWidth: columns ? `${8 + columnValues.length * 9}rem` : undefined }} aria-label={split ? `Compare grid, ${split} ${splitValue}` : 'Compare grid'}>
+        <thead>
+          <tr>
+            <th className="small text-muted fw-normal">{rows}{columns ? ` ↓ / ${columns} →` : ''}</th>
+            {columnValues.map((value) => (
+              <th key={value} scope="col" className="text-center small">{columns ? value : 'Results'}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rowValues.map((rowValue) => (
+            <tr key={rowValue}>
+              <th scope="row" className="small">{rowValue}</th>
+              {columnValues.map((columnValue) => cell(rowValue, columnValue, splitValue))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+
   return (
     <div>
       <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
@@ -238,10 +276,7 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad, onCreate }: {
           style={{ width: 'auto' }}
           value={rows}
           // Picking the columns' dimension for rows swaps the two.
-          onChange={(event) => {
-            setCreating(null);
-            setPicked({ rows: event.target.value, columns: event.target.value === columns ? rows : columns });
-          }}
+          onChange={(event) => pick({ rows: event.target.value, columns: event.target.value === columns ? rows : columns })}
         >
           {names.map((name) => <option key={name}>{name}</option>)}
         </Form.Select>
@@ -251,48 +286,55 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad, onCreate }: {
           size="sm"
           style={{ width: 'auto' }}
           value={columns}
-          onChange={(event) => {
-            setCreating(null);
-            setPicked({ rows, columns: event.target.value });
-          }}
+          onChange={(event) => pick({ rows, columns: event.target.value })}
         >
           <option value="">Nothing</option>
           {columnChoices.map((name) => <option key={name}>{name}</option>)}
         </Form.Select>
-        <Button size="sm" variant="outline-secondary" disabled={!columns} onClick={() => {
-          setCreating(null);
-          setPicked({ rows: columns, columns: rows });
-        }}>
+        <Button size="sm" variant="outline-secondary" disabled={!columns} onClick={() => pick({ rows: columns, columns: rows })}>
           Swap
         </Button>
+        {splitChoices.length > 0 && (
+          <>
+            <Form.Label htmlFor="compare_split" className="small text-muted mb-0">Split by</Form.Label>
+            <Form.Select
+              id="compare_split"
+              size="sm"
+              style={{ width: 'auto' }}
+              value={split}
+              onChange={(event) => {
+                setCreating(null);
+                setPicked({ rows, columns, split: event.target.value || undefined });
+              }}
+            >
+              <option value="">Nothing</option>
+              {splitChoices.map((name) => <option key={name}>{name}</option>)}
+            </Form.Select>
+          </>
+        )}
       </div>
-      <div style={{ overflowX: 'auto' }}>
-        <table className="w-100" style={{ borderCollapse: 'separate', borderSpacing: '4px', minWidth: columns ? `${8 + columnValues.length * 9}rem` : undefined }} aria-label="Compare grid">
-          <thead>
-            <tr>
-              <th className="small text-muted fw-normal">{rows}{columns ? ` ↓ / ${columns} →` : ''}</th>
-              {columnValues.map((value) => (
-                <th key={value} scope="col" className="text-center small">{columns ? value : 'Results'}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rowValues.map((rowValue) => (
-              <tr key={rowValue}>
-                <th scope="row" className="small">{rowValue}</th>
-                {columnValues.map((columnValue) => cell(rowValue, columnValue))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {split ? (
+        // One grid per value, side by side, with the same rows and columns.
+        <div className="d-flex flex-wrap gap-3">
+          {splitValues.map((splitValue) => (
+            <div key={splitValue} style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <div className="fw-semibold small">{split}: {splitValue}</div>
+              {grid(splitValue)}
+            </div>
+          ))}
+        </div>
+      ) : (
+        grid('')
+      )}
       {createFor && (
         <CreatePicker
           rows={rows}
           columns={columns}
           row={createFor.row}
           column={createFor.column}
-          scenarios={scenarios}
+          split={split ? { dimension: split, value: createFor.split ?? '' } : undefined}
+          // Neighbors come from the same split.
+          scenarios={split ? scenarios.filter((s) => valueOf(s.tags, split) === createFor.split) : scenarios}
           filters={filters}
           onCreate={(start) => {
             setCreating(null);
@@ -321,17 +363,21 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad, onCreate }: {
  * neighbor, it starts from the form as it is. Either way only the tags are
  * set: after saving, the user edits the settings to match.
  */
-const CreatePicker = ({ rows, columns, row, column, scenarios, filters, onCreate, onCancel }: {
+const CreatePicker = ({ rows, columns, row, column, split, scenarios, filters, onCreate, onCancel }: {
   rows: string;
   columns: string;
   row: string;
   column: string;
+  /** The split the cell is in, if the grid is split. */
+  split?: { dimension: string; value: string };
   scenarios: GridScenario[];
   filters: TagFilters;
   onCreate: (start: CreateStart) => void;
   onCancel: () => void;
 }) => {
-  const target = columns ? `${rows}: ${row}, ${columns}: ${column}` : `${rows}: ${row}`;
+  const target =
+    (columns ? `${rows}: ${row}, ${columns}: ${column}` : `${rows}: ${row}`) +
+    (split ? `, ${split.dimension}: ${split.value}` : '');
   const neighbors: Neighbor[] = scenarios.flatMap((scenario) => {
     const inRow = valueOf(scenario.tags, rows);
     const inColumn = columns ? valueOf(scenario.tags, columns) : column;
@@ -353,9 +399,11 @@ const CreatePicker = ({ rows, columns, row, column, scenarios, filters, onCreate
   const fromForm = (): CreateStart => {
     let tags = addTag(emptyTags(), { kind: 'dimension', dimension: rows, value: row });
     if (columns) tags = addTag(tags, { kind: 'dimension', dimension: columns, value: column });
+    // The split's value, unless it is "(none)".
+    if (split && split.value !== NO_VALUE) tags = addTag(tags, { kind: 'dimension', dimension: split.dimension, value: split.value });
     // A filter that pins a dimension to one value counts too.
     Object.entries(filters.dimensions).forEach(([dimension, values]) => {
-      if (dimension !== rows && dimension !== columns && values.length === 1 && values[0] !== NO_VALUE) {
+      if (dimension !== rows && dimension !== columns && dimension !== split?.dimension && values.length === 1 && values[0] !== NO_VALUE) {
         tags = addTag(tags, { kind: 'dimension', dimension, value: values[0] });
       }
     });
