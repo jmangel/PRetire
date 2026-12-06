@@ -3,12 +3,16 @@
    name attribute, so they read the form data. */
 import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import MilestoneDatePicker, { MilestoneDate, MilestoneDateKind } from './MilestoneDatePicker';
+import MilestoneDatePicker, { MilestoneDate, PickerKind } from './MilestoneDatePicker';
+import { Milestone } from '../calculators/Settings';
 
-const INCOME_KINDS: MilestoneDateKind[] = ['retirement', 'date', 'never'];
+const INCOME_KINDS: PickerKind[] = ['retirement', 'date', 'never'];
 const names = { kind: 'jobs[][endKind]', date: 'jobs[][endDate]', sooner: 'jobs[][endsSooner]' };
 
-const renderPicker = (initial: MilestoneDate, { kinds = INCOME_KINDS, withSooner = true, index = 0 } = {}) => {
+const renderPicker = (
+  initial: MilestoneDate,
+  { kinds = INCOME_KINDS, withSooner = true, index = 0, milestones = [] as Milestone[] } = {}
+) => {
   const Picker = () => {
     const [value, setValue] = useState(initial);
     return (
@@ -18,6 +22,7 @@ const renderPicker = (initial: MilestoneDate, { kinds = INCOME_KINDS, withSooner
         names={withSooner ? names : { kind: names.kind, date: names.date }}
         index={index}
         kinds={kinds}
+        milestones={milestones}
         value={value}
         onChange={setValue}
       />
@@ -81,5 +86,30 @@ describe('MilestoneDatePicker', () => {
     expect(optionTexts()).toEqual(['Retirement', 'Pick a date…']);
     expect(screen.queryByLabelText('Or on a date if sooner')).toBeNull();
     expect(submitted()).toEqual({ kind: ['retirement'], date: [''], sooner: [] });
+  });
+
+  test('lists named milestones after Retirement, and submits a milestone as its date', () => {
+    const milestones = [
+      { id: 'm1', name: 'Alex retires', date: '2040-07-01' },
+      { id: 'm2', name: '', date: '' },
+    ];
+    const { submitted, select, optionTexts } = renderPicker({ kind: 'date', date: '2035-01-01' }, { milestones });
+    expect(optionTexts()).toEqual([
+      'Retirement',
+      'Alex retires (July 1, 2040)',
+      'Unnamed milestone (no date yet)',
+      'January 1, 2035',
+      "Doesn't end",
+    ]);
+
+    fireEvent.change(select(), { target: { value: 'milestone:m1' } });
+    expect(select().value).toBe('milestone:m1');
+    expect(submitted()).toEqual({ kind: ['date'], date: ['2040-07-01'], sooner: [] });
+    // No date field of its own: the milestone's date is edited on the Basic Settings tab.
+    expect(screen.queryByLabelText('Ends: date')).toBeNull();
+
+    // Back to a date keeps the date it had.
+    fireEvent.change(select(), { target: { value: 'date' } });
+    expect(submitted()).toEqual({ kind: ['date'], date: ['2035-01-01'], sooner: [] });
   });
 });

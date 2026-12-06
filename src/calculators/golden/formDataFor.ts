@@ -1,5 +1,5 @@
 import { JOB_FIELD_NAMES } from '../MonteCarlo';
-import { MonteCarloSettings } from '../Settings';
+import { MonteCarloSettings, milestoneDate } from '../Settings';
 
 /**
  * The form data the form submits for these settings, for the golden tests,
@@ -13,7 +13,8 @@ import { MonteCarloSettings } from '../Settings';
  * and date, or a life event date kind and date, even when the date isn't
  * used. The form always shows at least one row of each list, so an empty
  * income or life event list submits one blank row. (Every scenario has
- * asset classes.)
+ * asset classes.) A row on a named milestone submits that milestone's date,
+ * as a date.
  */
 export const formDataFor = (settings: MonteCarloSettings) => {
   const formData = new FormData();
@@ -42,6 +43,11 @@ export const formDataFor = (settings: MonteCarloSettings) => {
       }
     });
     const { end } = job;
+    if (end.kind === 'milestone') {
+      formData.append('jobs[][endKind]', 'date');
+      formData.append('jobs[][endDate]', milestoneDate(settings.milestones, end.id));
+      return;
+    }
     formData.append('jobs[][endKind]', end.kind);
     formData.append('jobs[][endDate]', end.kind === 'never' ? '' : end.date);
     if (end.kind === 'retirement' && end.date !== '') formData.append('jobs[][endsSooner]', String(index));
@@ -50,8 +56,12 @@ export const formDataFor = (settings: MonteCarloSettings) => {
     name: '', balanceChange: '', monthlyExpensesChange: '', on: { kind: 'date', date: '' },
   }).forEach((event) => {
     formData.append('life_events[][name]', event.name);
-    formData.append('life_events[][onKind]', event.on.kind);
-    formData.append('life_events[][date]', event.on.kind === 'date' ? event.on.date : '');
+    const { on } = event;
+    formData.append('life_events[][onKind]', on.kind === 'milestone' ? 'date' : on.kind);
+    let date = '';
+    if (on.kind === 'date') date = on.date;
+    else if (on.kind === 'milestone') date = milestoneDate(settings.milestones, on.id);
+    formData.append('life_events[][date]', date);
     formData.append('life_events[][balanceChange]', event.balanceChange);
     formData.append('life_events[][monthlyExpensesChange]', event.monthlyExpensesChange);
   });

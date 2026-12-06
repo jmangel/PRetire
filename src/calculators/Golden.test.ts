@@ -292,3 +292,10 @@ describe('golden plans', () => {
     }
   });
 });
+
+// The same plan as life-stages-house-kids-college-downsize, with the college
+// dates as named milestones: a milestone is only a name for a date.
+test('named milestones give the same results as their dates', () => {
+  const expected = (name: string) => fs.readFileSync(path.join(EXPECTED_DIR, `${name}.json`), 'utf8');
+  expect(expected('named-milestones-kids-college')).toBe(expected('life-stages-house-kids-college-downsize'));
+});

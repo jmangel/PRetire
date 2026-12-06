@@ -4,7 +4,7 @@
 import { MonteCarloResponse, RESULTS_VERSION, SimulationMode, parseConfidence, simulationStartYear } from './calculators/MonteCarlo';
 import { moneyLasts } from './calculators/PlanInputs';
 import { readyLineAt, readyOutcomes, summarizeReadyYears } from './calculators/ReadyLine';
-import { SavedSettings, migrateSettings } from './calculators/Settings';
+import { SavedSettings, migrateSettings, withMilestoneDates } from './calculators/Settings';
 
 export type ResultSummary = {
   /**
@@ -94,7 +94,7 @@ export const fnv1a64 = (text: string): string => {
  * the same plan.
  */
 export const settingsFingerprint = (settings: SavedSettings, startYear = simulationStartYear()): string =>
-  `${RESULTS_VERSION}:${startYear}:${fnv1a64(canonicalJson(migrateSettings(settings)))}`;
+  `${RESULTS_VERSION}:${startYear}:${fnv1a64(canonicalJson(withMilestoneDates(settings)))}`;
 
 /** Whether a summary still describes these settings, run by today's calculation in this year. */
 export const isSummaryCurrent = (summary: ResultSummary, settings: SavedSettings, startYear = simulationStartYear()) =>
@@ -106,7 +106,7 @@ export const isSummaryCurrent = (summary: ResultSummary, settings: SavedSettings
  */
 export const sameRun = (ran: SavedSettings, settings: SavedSettings) => {
   const withoutRate = (s: SavedSettings) => {
-    const migrated = migrateSettings(s);
+    const migrated = withMilestoneDates(s);
     return { ...migrated, retirement: { ...migrated.retirement, confidence: '' } };
   };
   return canonicalJson(withoutRate(ran)) === canonicalJson(withoutRate(settings));

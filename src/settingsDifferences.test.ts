@@ -7,6 +7,7 @@ const base: MonteCarloSettings = {
   monthlyExpenses: '-4000',
   endYear: '2100',
   retirement: { mode: 'ready', confidence: '90', date: '', noLaterThan: '' },
+  milestones: [],
   jobs: [{ name: 'Job', postTaxAnnualIncome: '60000', adjustForInflation: true, startDate: '', end: { kind: 'retirement', date: '2040-01-01' } }],
   life_events: [{ name: '', balanceChange: '0', monthlyExpensesChange: '0', on: { kind: 'date', date: '' } }],
   inflation: { averageAnnualReturnPercentage: '2.5', standardDeviationPercentage: '1' },
@@ -91,6 +92,25 @@ describe('describeDifferences', () => {
     } as unknown as SavedSettings;
     expect(describeDifferences(version1, base)).toEqual([]);
     expect(describeDifferences(base, version1)).toEqual([]);
+  });
+
+  test('named milestones: rows compare by the date they get, milestones by name and date', () => {
+    const onMilestone = (name: string, date: string): MonteCarloSettings => ({
+      ...base,
+      milestones: [{ id: 'm1', name, date }],
+      jobs: [{ ...base.jobs[0], end: { kind: 'milestone', id: 'm1' } }],
+    });
+    const onDate = { ...base, jobs: [{ ...base.jobs[0], end: { kind: 'date' as const, date: '2040-07-01' } }] };
+    expect(describeDifferences(onMilestone('Alex retires', '2040-07-01'), onDate)).toEqual([
+      'Milestones: 1 milestone vs 0 milestones',
+    ]);
+    expect(describeDifferences(onMilestone('Alex retires', '2040-07-01'), onMilestone('Alex retires', '2041-07-01'))).toEqual([
+      'Milestones: same number, different details',
+      'Income: same number, different details',
+    ]);
+    expect(describeDifferences(onMilestone('Alex retires', '2040-07-01'), onMilestone('Renamed', '2040-07-01'))).toEqual([
+      'Milestones: same number, different details',
+    ]);
   });
 
   test('inflation and allocation', () => {
