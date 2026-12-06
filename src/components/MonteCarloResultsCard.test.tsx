@@ -130,6 +130,17 @@ describe('MonteCarloResultsCard', () => {
 
     expect(screen.getByText('(Turn this on to see the ready line)')).toBeInTheDocument();
   });
+
+  test('futures forced out by "No later than" say so, not that work income ended', () => {
+    // As parsePlanInputs submits it: the job ends by the "No later than"
+    // date, which is kept so the results can name it.
+    const noLaterThan = `${startYear + 3}-01-01`;
+    const data = simulatePlan({ ...plan('ready', noLaterThan), noLaterThan: new Date(noLaterThan) });
+    render(<CardWithSuccessRate data={data} />);
+
+    expect(screen.getAllByText(/your "No later than" date in/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/when your work income ends/)).not.toBeInTheDocument();
+  });
 });
 
 describe('successPercent', () => {

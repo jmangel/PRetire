@@ -31,6 +31,11 @@ describe('migrateSettings', () => {
     expect(migrateSettings(current)).toBe(current);
   });
 
+  test('refuses a version it does not know', () => {
+    expect(() => migrateSettings(settingsWith([], { version: 3 }))).toThrow('Unknown settings version: 3');
+    expect(() => migrateSettings(settingsWith([], { version: '2' }))).toThrow('Unknown settings version: "2"');
+  });
+
   describe('version 1 to version 2', () => {
     test('income type and end date become when the income ends', () => {
       const migrated = migrateSettings(version1([

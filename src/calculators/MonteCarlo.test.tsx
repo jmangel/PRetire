@@ -69,6 +69,15 @@ describe('parseJobs', () => {
     ]);
   });
 
+  test('"if sooner" with no date ends the income at Retirement only', () => {
+    const [job] = parseJobs(
+      jobsFormData([{ income: '1', adjustForInflation: true, endKind: 'retirement', endDate: '', endsSooner: true }])
+    );
+
+    expect(job.atRetirement).toBe('stops');
+    expect(job.endDate).toBeUndefined();
+  });
+
   test('income with no end submitted ends at Retirement, like new rows', () => {
     expect(parseJobs(jobsFormData([{ income: '1', adjustForInflation: true }]))[0].atRetirement).toBe('stops');
   });
@@ -176,6 +185,13 @@ describe('parsePlanInputs', () => {
     });
   });
 
+  test('"No later than" before the plan starts ends that income before the first year', () => {
+    const plan = parsePlanInputs(planFormData({ mode: 'ready', noLaterThan: `${startYear - 2}-03-01` }));
+
+    expect(plan.mode).toBe('ready');
+    expect(plan.jobs.map((job) => job.endDate)).toEqual([new Date(`${startYear - 2}-03-01`), undefined]);
+  });
+
   test('a blank "No later than" changes nothing', () => {
     const plan = parsePlanInputs(planFormData({ mode: 'ready', noLaterThan: '' }));
 
@@ -185,10 +201,21 @@ describe('parsePlanInputs', () => {
 });
 
 describe('run', () => {
+  const startYearForRun = new Date().getFullYear() + 1;
+
   test('a fixed-date plan without a date retires when ready instead', async () => {
     const response = await run(planFormData({ mode: 'date', date: '' }));
 
     expect(response.mode).toBe('ready');
     expect(response.readyLine?.plannedRetirement).toBeUndefined();
+  });
+
+  test('"No later than" before the plan starts runs as already retired', async () => {
+    const response = await run(planFormData({ mode: 'ready', noLaterThan: `${startYearForRun - 2}-03-01` }));
+
+    // No work income is left, so there's no year to retire in: the results
+    // show the success rate, with the job paying nothing.
+    expect(response.readyLine).toBeUndefined();
+    expect(response.results.length).toBeGreaterThan(0);
   });
 });

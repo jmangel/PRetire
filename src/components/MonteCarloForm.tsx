@@ -38,7 +38,7 @@ const DEFAULT_INCOME_END: MilestoneDate = { kind: 'retirement', date: '', sooner
 const DEFAULT_LIFE_EVENT_DATE: MilestoneDate = { kind: 'date', date: '' };
 
 /** An income's saved end, as its Ends picker shows it. */
-export const pickerFromIncomeEnd = (end?: IncomeEnd): MilestoneDate => {
+const pickerFromIncomeEnd = (end?: IncomeEnd): MilestoneDate => {
   if (end?.kind === 'date') return { kind: 'date', date: end.date };
   if (end?.kind === 'never') return { kind: 'never', date: '' };
   const date = end?.date ?? '';
@@ -46,7 +46,7 @@ export const pickerFromIncomeEnd = (end?: IncomeEnd): MilestoneDate => {
 };
 
 /** What an Ends picker saves. A date that isn't used isn't saved. */
-export const incomeEndFromPicker = ({ kind, date, sooner }: MilestoneDate): IncomeEnd => {
+const incomeEndFromPicker = ({ kind, date, sooner }: MilestoneDate): IncomeEnd => {
   if (kind === 'date') return { kind, date };
   if (kind === 'never') return { kind };
   return { kind: 'retirement', date: sooner ? date : '' };
