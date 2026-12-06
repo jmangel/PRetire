@@ -177,7 +177,19 @@ says the calculation changed. An empty cell shows "—" until C3.
   random rather than historical, and dates in the plan are calendar dates,
   so the results would look exact but describe nothing real.
 
-#### C3. Create from a neighbor
+#### C3. Create from a neighbor (built)
+
+As built: an empty cell has "+ Create", which opens a picker under the grid
+listing every scenario one tag away, each with the tag it would change ("add
+Household: Single" when the neighbor has none). Even with one neighbor it
+asks, so the change is visible before the dialog opens. Picking one loads
+that scenario (which runs it) and opens Save as with its tags, that tag
+changed, and the name "<neighbor> (<new value>)"; its labels come along. With
+no neighbor, Save as starts from the form with the cell's tags, plus any
+dimension the filters pin to one value, and the label when the label filter
+has exactly one (else the library would hide the new scenario). Save as saves a copy, and the dialog says to
+edit its settings and click Save. A "(none)" cell offers nothing, since it
+has no tag to set.
 
 An empty cell offers to create that combination from a neighbor: a filled
 cell in the same row or column, which differs by one tag. With one neighbor,
