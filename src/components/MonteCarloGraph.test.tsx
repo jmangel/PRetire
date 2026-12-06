@@ -5,6 +5,8 @@ import MonteCarloGraph, {
   LOG_SCALE_FLOOR,
   logScaleTicks,
   logTickLabel,
+  milestoneMarkers,
+  MilestoneLabel,
   collectBalancesByYear,
   computeBaseTooltipData,
   computeYearExtents,
@@ -144,7 +146,11 @@ describe('MonteCarloGraph', () => {
       monthlyExpenses: 0,
       inflationAdjustedMonthlyExpenses: 0,
     }));
-  const renderGraph = (readyLine: ReadyLineSeries, plannedRetirementYear?: number) =>
+  const renderGraph = (
+    readyLine: ReadyLineSeries,
+    plannedRetirementYear?: number,
+    extra: Partial<Parameters<typeof MonteCarloGraph>[0]> = {}
+  ) =>
     render(
       <MonteCarloGraph
         results={[result([100, 200, 300, 400]), result([150, 250, 350, 450])]}
@@ -154,6 +160,7 @@ describe('MonteCarloGraph', () => {
         onlyShowDeterministicLine={false}
         readyLine={readyLine}
         plannedRetirementYear={plannedRetirementYear}
+        {...extra}
       />
     );
   // The chart's SVG parts have no roles or labels to query by, so these
@@ -181,6 +188,128 @@ describe('MonteCarloGraph', () => {
     renderGraph(line(), 2050);
 
     expect(screen.queryByText('Planned retirement')).not.toBeInTheDocument();
+  });
+
+  test('marks milestones on the chart, by name, and shades the middle half of ready years', () => {
+    const { container } = renderGraph(line(), undefined, {
+      milestones: [
+        { name: 'Kids start college', date: '2031-09-01', year: 2031 },
+        { name: 'Too late', date: '2050-01-01', year: 2050 },
+      ],
+      readyRange: [2031, 2033],
+    });
+
+    expect(screen.getByText('Kids start college')).toBeInTheDocument();
+    expect(screen.queryByText('Too late')).not.toBeInTheDocument();
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    expect(container.querySelector('.recharts-reference-area')).toBeInTheDocument();
+  });
+
+  test('shades a single ready year too', () => {
+    const { container } = renderGraph(line(), undefined, { readyRange: [2031, 2031] });
+
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    const shading = container.querySelector('.balance-ready-years');
+    expect(Number(shading?.getAttribute('width'))).toBeGreaterThan(0);
+  });
+
+  test('shades no ready years when that range is not on the chart', () => {
+    const { container } = renderGraph(line(), undefined, { readyRange: [2031, 2050] });
+
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    expect(container.querySelector('.recharts-reference-area')).not.toBeInTheDocument();
+  });
+});
+
+describe('milestoneMarkers', () => {
+  // As the tests' chart: 800px wide, so the plot is 655px from x = 90.
+  const WIDTH = 800;
+  const milestone = (name: string, date: string) => ({ name, date, year: Number(date.slice(0, 4)) });
+
+  test('one marker per year on the chart, with every name that year in date order', () => {
+    expect(
+      milestoneMarkers(
+        [
+          milestone('A', '2031-09-01'),
+          milestone('', '2031-01-01'),
+          milestone('B', '2032-01-01'),
+          milestone('D', '2034-01-01'),
+          milestone('Off the chart', '2099-01-01'),
+        ],
+        [2030, 2031, 2032, 2033, 2034],
+        WIDTH
+      )
+    ).toEqual([
+      // Far apart, so they all fit in the first row.
+      { year: 2031, text: 'Unnamed milestone, A', fullText: 'Unnamed milestone, A', row: 0, leftOfLine: false },
+      { year: 2032, text: 'B', fullText: 'B', row: 0, leftOfLine: false },
+      // At the right edge, so its label is left of its line.
+      { year: 2034, text: 'D', fullText: 'D', row: 0, leftOfLine: true },
+    ]);
+  });
+
+  test('labels that would overlap take the next row, and long ones are shortened', () => {
+    const years = Array.from({ length: 71 }, (_, k) => 2030 + k);
+    const long = 'Sell the house and move somewhere warm by the sea with the dog';
+    const markers = milestoneMarkers(
+      [
+        milestone('Kids start college', '2040-09-01'),
+        milestone('Sam changes jobs', '2041-01-01'),
+        milestone('Move house', '2043-01-01'),
+        milestone('Downsize', '2060-01-01'),
+        milestone(long, '2099-01-01'),
+      ],
+      years,
+      WIDTH
+    );
+    expect(markers.map(({ year, row }) => [year, row])).toEqual([
+      [2040, 0],
+      [2041, 1],
+      [2043, 2],
+      [2060, 0],
+      // Far from the others, so back in the first row, left of its line.
+      [2099, 0],
+    ]);
+    const last = markers[markers.length - 1];
+    expect(last.fullText).toBe(long);
+    expect(last.text).toMatch(/^Sell the house and move.*…$/);
+    expect(last.text.length).toBeLessThan(long.length);
+    expect(last.leftOfLine).toBe(true);
+  });
+
+  test('a label left of its line ends at the line, and a shortened one has its full name as a tooltip', () => {
+    const { container } = render(
+      <svg>
+        <MilestoneLabel
+          viewBox={{ x: 500, y: 5 }}
+          marker={{ year: 2099, text: 'Sell the…', fullText: 'Sell the house', row: 1, leftOfLine: true }}
+        />
+      </svg>
+    );
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    const label = container.querySelector('text')!;
+    expect(label.getAttribute('text-anchor')).toBe('end');
+    expect(Number(label.getAttribute('x'))).toBeLessThan(500);
+    expect(Number(label.getAttribute('y'))).toBe(5 + 14 + 16 * 2);
+    // eslint-disable-next-line testing-library/no-node-access
+    expect(label.querySelector('title')?.textContent).toBe('Sell the house');
+  });
+
+  test('a label with no room in any row is left out, but its line is still drawn', () => {
+    const years = Array.from({ length: 71 }, (_, k) => 2030 + k);
+    const markers = milestoneMarkers(
+      ['A long first name', 'A long second one', 'A long third one', 'A long fourth one', 'A long fifth one'].map(
+        (name, k) => milestone(name, `${2040 + k}-01-01`)
+      ),
+      years,
+      WIDTH
+    );
+    expect(markers.map(({ row }) => row)).toEqual([0, 1, 2, 3, undefined]);
+  });
+
+  test('on a phone, labels are shorter', () => {
+    const [marker] = milestoneMarkers([milestone('Sell the house and move', '2040-01-01')], [2030, 2040, 2050], 390);
+    expect(marker.text.length).toBeLessThan('Sell the house and move'.length);
   });
 });
 

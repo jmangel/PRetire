@@ -131,6 +131,38 @@ describe('MonteCarloResultsCard', () => {
     expect(screen.getByText('(Turn this on to see the ready line)')).toBeInTheDocument();
   });
 
+  test('says what the shaded years and the milestone lines on the balance chart are', () => {
+    const data = simulatePlan(plan('ready'));
+    render(<CardWithSuccessRate data={{ ...data, milestones: [{ name: 'Kids start college', date: `${startYear + 5}-09-01`, year: startYear + 5 }] }} />);
+    expect(
+      screen.getByText(
+        `The shaded years are where the middle half of these futures are ready. Purple dotted lines are your milestones: Kids start college (${startYear + 5}).`
+      )
+    ).toBeInTheDocument();
+  });
+
+  test('a fixed date with a milestone on the chart names only the milestone lines', () => {
+    const data = simulatePlan(plan('date'));
+    render(<CardWithSuccessRate data={{ ...data, milestones: [{ name: ' ', date: `${startYear + 2}-01-01`, year: startYear + 2 }] }} />);
+    expect(
+      screen.getByText(`Purple dotted lines are your milestones: Unnamed milestone (${startYear + 2}).`)
+    ).toBeInTheDocument();
+  });
+
+  test('retiring when ready with no milestones names only the shaded years', () => {
+    renderCard('ready');
+    expect(
+      screen.getByText('The shaded years are where the middle half of these futures are ready.')
+    ).toBeInTheDocument();
+  });
+
+  test('a fixed date has no shaded years, and milestones off the chart get no note', () => {
+    const data = simulatePlan(plan('date'));
+    render(<CardWithSuccessRate data={{ ...data, milestones: [{ name: 'Too late', date: `${startYear + 100}-01-01`, year: startYear + 100 }] }} />);
+    expect(screen.queryByText(/shaded years are where/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Purple dotted lines/)).not.toBeInTheDocument();
+  });
+
   test('futures forced out by "No later than" say so, not that work income ended', () => {
     // As parsePlanInputs submits it: the job ends by the "No later than"
     // date, which is kept so the results can name it.

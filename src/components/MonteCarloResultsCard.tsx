@@ -8,6 +8,7 @@ import { FetcherWithComponents } from "react-router-dom";
 import { MonteCarloResponse } from "../calculators/MonteCarlo";
 import { moneyLasts } from "../calculators/PlanInputs";
 import { wholePercent } from "../resultSummary";
+import { byMilestoneDate, milestoneName } from "../calculators/Settings";
 import { forcedCause, readyFutures, readyLineAt, readyOutcomes, readyYearHistogram, summarizeReadyYears } from "../calculators/ReadyLine";
 
 /** How long the slider must be still before a slow chart redraws. */
@@ -134,6 +135,12 @@ const MonteCarloResultsCard = ({
     };
   }, [readyLineData, inflationAdjusted, retiresWhenReady, chartConfidence]);
 
+  // Retiring when ready, the years where the middle half of futures are ready.
+  const readyRange = useMemo((): [number, number] | undefined => {
+    const { p25, p75 } = chartSummary ?? {};
+    return retiresWhenReady && p25 !== undefined && p75 !== undefined ? [p25, p75] : undefined;
+  }, [retiresWhenReady, chartSummary]);
+
   const graph = useMemo(() => (
     <MonteCarloGraph
       results={results}
@@ -149,10 +156,26 @@ const MonteCarloResultsCard = ({
       retirementLabel={retiresWhenReady ? 'Typically ready' : undefined}
       logScale={logScale}
       syncId={retiresWhenReady ? BALANCE_AND_READY_YEARS_SYNC_ID : undefined}
+      milestones={response?.milestones}
+      readyRange={readyRange}
     />
-  ), [results, deterministicResult, inflationAdjusted, onlyShowPercentiles, excludeMinMax, onlyShowDeterministicLine, readyLineSeries, retiresWhenReady, chartSummary, readyLineData, logScale]);
+  ), [results, deterministicResult, inflationAdjusted, onlyShowPercentiles, excludeMinMax, onlyShowDeterministicLine, readyLineSeries, retiresWhenReady, chartSummary, readyLineData, logScale, response?.milestones, readyRange]);
 
   if (!response || response.results.length === 0) return null;
+
+  // Every milestone on the chart, by date: on a phone, some lines have no room for a label.
+  const chartMilestones = (response.milestones ?? [])
+    .filter(({ year }) => year >= response.startYear && year <= response.endYear)
+    .sort(byMilestoneDate);
+  const markerNote = [
+    readyRange && 'The shaded years are where the middle half of these futures are ready.',
+    chartMilestones.length > 0 &&
+      `Purple dotted lines are your milestones: ${chartMilestones
+        .map(({ name, year }) => `${milestoneName(name)} (${year})`)
+        .join(', ')}.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const workEndYear = readyLineData?.workEnd?.getUTCFullYear();
   const cause = readyLineData && forcedCause(readyLineData);
@@ -284,6 +307,7 @@ const MonteCarloResultsCard = ({
             {graph}
           </div>
         </SpinnerOverlay>
+        {markerNote && <p className="text-muted small mb-0">{markerNote}</p>}
       </Card.Body>
     </Card>
   )

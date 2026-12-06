@@ -134,16 +134,24 @@ export const percentTick = (value: number) => `${Number((value * 100).toFixed(1)
 // Legend text stays in the body color; the square beside it shows the series.
 const legendText = (value: string) => <span className="text-body">{value}</span>;
 
-type RectProps = { x?: number; y?: number; width?: number; height?: number };
+export type RectProps = { x?: number; y?: number; width?: number; height?: number };
 
 /**
  * The shaded years: Recharts gives a rectangle from the first year's point to
  * the last's, which has no width when they're the same year. Widen it by half
- * a year on each side so it covers those years' bars whole.
+ * a year on each side so it covers those years' bars whole. The balance chart
+ * shades the same years with it.
  */
-const PaddedYears = ({ x = 0, y = 0, width = 0, height = 0, step }: RectProps & { step: number }) => (
+export const PaddedYears = ({
+  x = 0,
+  y = 0,
+  width = 0,
+  height = 0,
+  step,
+  className = 'ready-years-shading',
+}: RectProps & { step: number; className?: string }) => (
   <rect
-    className="ready-years-shading"
+    className={className}
     x={x - step / 2}
     y={y}
     width={width + step}

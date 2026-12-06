@@ -7,11 +7,15 @@ import {
   Tooltip,
   Line,
   ReferenceLine,
+  ReferenceArea,
 } from "recharts";
 import { MonteCarloResult } from "../calculators/PlanInputs";
+import { ChartMilestone } from "../calculators/MonteCarlo";
+import { byMilestoneDate, milestoneName } from "../calculators/Settings";
+import { PaddedYears, RectProps, yearStep } from "./ReadyYearsChart";
 import { useMemo } from "react";
 import { axisDollarFormatter, compactDollarFormatter } from "./MonteCarloForm";
-import { CHART_CONTAINER_WIDTH, CHART_SIDE_MARGINS, CHART_Y_AXIS_WIDTH } from "./chartLayout";
+import { CHART_CONTAINER_WIDTH, CHART_SIDE_MARGINS, CHART_Y_AXIS_WIDTH, plotWidth } from "./chartLayout";
 
 type Percentiles = {
   max: number,
@@ -235,6 +239,100 @@ export const visibleYValuesFor = (
     ...(entry.readyLine !== undefined && !(logScale && index === chartData.length - 1) ? [entry.readyLine] : []),
   ]);
 
+// Milestone labels: estimated widths (the chart has no text measuring) at
+// a 12px font, and the rows they can take under the retirement marker's label.
+const LABEL_CHAR_WIDTH = 6.5;
+const LABEL_GAP = 8;
+const LABEL_OFFSET = 4;
+const MILESTONE_LABEL_ROWS = 4;
+const LABEL_ROW_HEIGHT = 16;
+const MILESTONE_COLOR = '#6f42c1';
+
+export type MilestoneMarker = {
+  year: number;
+  /** The label as drawn, shortened with "…" if it was too long. */
+  text: string;
+  /** Every name that year, for the label's tooltip. */
+  fullText: string;
+  /** The label's row, or undefined when no row has room: the line is drawn without it. */
+  row?: number;
+  /** Drawn left of its line, so it doesn't run off the chart's right edge. */
+  leftOfLine: boolean;
+};
+
+/**
+ * One marker per year on the chart that has milestones, with their names in
+ * date order, laid out for a chart this wide (in pixels). A label is at most
+ * about half the plot wide; it starts at its line, or ends there when it
+ * would run off the right edge. Each takes the first row where it overlaps
+ * no other label. With no room in any row (many milestones on a phone), the
+ * line has no label; the note under the chart lists every milestone.
+ */
+export const milestoneMarkers = (
+  milestones: ChartMilestone[],
+  years: number[],
+  chartWidth: number
+): MilestoneMarker[] => {
+  const shown = new Set(years);
+  const namesByYear = new Map<number, string[]>();
+  milestones
+    .filter(({ year }) => shown.has(year))
+    .sort(byMilestoneDate)
+    .forEach(({ name, year }) => {
+      namesByYear.set(year, [...(namesByYear.get(year) ?? []), milestoneName(name)]);
+    });
+
+  const plotLeft = CHART_SIDE_MARGINS.left + CHART_Y_AXIS_WIDTH;
+  const width = Math.max(0, plotWidth(chartWidth));
+  const step = yearStep(chartWidth, years.length);
+  const maxChars = Math.max(6, Math.floor((width * 0.45) / LABEL_CHAR_WIDTH));
+  const placed: Array<Array<[number, number]>> = Array.from({ length: MILESTONE_LABEL_ROWS }, () => []);
+  const overlap = (row: number, [from, to]: [number, number]) =>
+    placed[row].reduce((total, [a, b]) => total + Math.max(0, Math.min(b, to + LABEL_GAP) - Math.max(a, from - LABEL_GAP)), 0);
+
+  return Array.from(namesByYear)
+    .sort(([a], [b]) => a - b)
+    .map(([year, names]) => {
+      const fullText = names.join(', ');
+      const text = fullText.length > maxChars ? `${fullText.slice(0, maxChars - 1).trimEnd()}…` : fullText;
+      const x = plotLeft + years.indexOf(year) * step;
+      const textWidth = text.length * LABEL_CHAR_WIDTH;
+      const leftOfLine = x + LABEL_OFFSET + textWidth > plotLeft + width;
+      const span: [number, number] = leftOfLine
+        ? [x - LABEL_OFFSET - textWidth, x - LABEL_OFFSET]
+        : [x + LABEL_OFFSET, x + LABEL_OFFSET + textWidth];
+      const free = placed.findIndex((_, r) => overlap(r, span) === 0);
+      if (free === -1) return { year, text, fullText, leftOfLine };
+      placed[free].push(span);
+      return { year, text, fullText, row: free, leftOfLine };
+    });
+};
+
+/** A milestone's name, next to its line, in its row. */
+export const MilestoneLabel = ({
+  viewBox,
+  marker,
+}: {
+  viewBox?: { x: number; y: number };
+  marker: MilestoneMarker;
+}) =>
+  viewBox && marker.row !== undefined ? (
+    <text
+      x={viewBox.x + (marker.leftOfLine ? -LABEL_OFFSET : LABEL_OFFSET)}
+      y={viewBox.y + 14 + LABEL_ROW_HEIGHT * (marker.row + 1)}
+      textAnchor={marker.leftOfLine ? 'end' : 'start'}
+      fill={MILESTONE_COLOR}
+      fontSize={12}
+    >
+      {marker.text !== marker.fullText && <title>{marker.fullText}</title>}
+      {marker.text}
+    </text>
+  ) : null;
+
+/** Gives the chart inside it the size ResponsiveContainer passes in. */
+const Sized = ({ width = 0, height = 0, chart }: { width?: number; height?: number; chart: (width: number, height: number) => JSX.Element }) =>
+  chart(width, height);
+
 // The ready line's and steady-returns path's fixed colors.
 const READY_LINE_COLOR = '#198754';
 const DETERMINISTIC_COLOR = '#c98500';
@@ -397,8 +495,8 @@ export const toPercentilesEntry = (entry: Record<string, number>): PercentilesCh
   return newEntry;
 };
 
-const MonteCarloGraph = (props: { results: MonteCarloResult[], deterministicResult?: MonteCarloResult, inflationAdjusted: boolean, onlyShowPercentiles: boolean, excludeMinMax: boolean, onlyShowDeterministicLine: boolean, readyLine?: ReadyLineSeries, plannedRetirementYear?: number, retirementLabel?: string, logScale?: boolean, syncId?: string }) => {
-  const { results, deterministicResult, inflationAdjusted, onlyShowPercentiles, excludeMinMax, onlyShowDeterministicLine, readyLine, plannedRetirementYear, retirementLabel = 'Planned retirement', logScale = false, syncId } = props;
+const MonteCarloGraph = (props: { results: MonteCarloResult[], deterministicResult?: MonteCarloResult, inflationAdjusted: boolean, onlyShowPercentiles: boolean, excludeMinMax: boolean, onlyShowDeterministicLine: boolean, readyLine?: ReadyLineSeries, plannedRetirementYear?: number, retirementLabel?: string, logScale?: boolean, syncId?: string, milestones?: ChartMilestone[], readyRange?: [number, number] }) => {
+  const { results, deterministicResult, inflationAdjusted, onlyShowPercentiles, excludeMinMax, onlyShowDeterministicLine, readyLine, plannedRetirementYear, retirementLabel = 'Planned retirement', logScale = false, syncId, milestones = [], readyRange } = props;
 
   const yearEntries = useMemo(
     () => collectBalancesByYear(results, deterministicResult, inflationAdjusted ? 'inflationAdjustedBalance' : 'balance'),
@@ -501,6 +599,9 @@ const MonteCarloGraph = (props: { results: MonteCarloResult[], deterministicResu
   const showPlannedRetirement =
     plannedRetirementYear !== undefined &&
     chartData.some((entry) => entry.year === plannedRetirementYear);
+  const chartYears = useMemo(() => chartData.map((entry) => entry.year), [chartData]);
+  const showReadyRange =
+    readyRange !== undefined && readyRange[0] <= readyRange[1] && readyRange.every((year) => chartYears.includes(year));
 
   const [linearYTicks, linearDomain] = useNiceRechartsTicks(
     visibleYValues,
@@ -520,58 +621,84 @@ const MonteCarloGraph = (props: { results: MonteCarloResult[], deterministicResu
 
   return (
     <ResponsiveContainer width={CHART_CONTAINER_WIDTH} height={550} debounce={100}>
-      <LineChart
-        key={`${inflationAdjusted ? 'inflationAdjusted' : 'notInflationAdjusted'}${logScale ? 'log' : 'linear'}${results.length > 0 ? results[0].at(-1)?.balance : null}`}
-        data={chartData}
-        syncId={syncId}
-        syncMethod="value"
-        margin={{ top: 5, ...CHART_SIDE_MARGINS, bottom: 5 }}
-      >
-        <CartesianGrid strokeDasharray="3 3" />
-        <XAxis dataKey="year" />
-        <YAxis
-          ticks={customYTicks} domain={customDomain}
-          scale={logScale ? 'log' : 'auto'}
-          tickFormatter={logScale ? (value: number) => logTickLabel(value) : yTickFormatter}
-          width={CHART_Y_AXIS_WIDTH}
-          allowDataOverflow={true}
-        />
-        <Tooltip content={tooltip} />
-        {visibleLineKeys.map((key, index) => (
-          <Line
-            type="monotone"
-            dataKey={key}
-            stroke={seriesColors[key]}
-            strokeDasharray={key === 'deterministic' ? '6 4' : undefined}
-            strokeWidth={key === 'deterministic' || key === 'median' ? 2 : 1}
-            key={index}
-            isAnimationActive={false}
-            dot={false}
-          />
-        ))}
-        {showPlannedRetirement && (
-          <ReferenceLine
-            x={plannedRetirementYear}
-            stroke="#6c757d"
-            strokeDasharray="4 4"
-            label={{ value: retirementLabel, position: 'insideTopLeft', fill: '#6c757d' }}
-          />
-        )}
-        {readyLinePoints > 0 && (
-          <Line
-            type="monotone"
-            dataKey="readyLine"
-            name={readyLine?.label}
-            stroke={READY_LINE_COLOR}
-            strokeWidth={3}
-            key="readyLine"
-            isAnimationActive={false}
-            // A line needs two points; with only one visible (retiring next
-            // year), draw a dot so it doesn't silently disappear.
-            dot={readyLinePoints === 1 ? { r: 5, fill: READY_LINE_COLOR, stroke: READY_LINE_COLOR } : false}
-          />
-        )}
-      </LineChart>
+      <Sized chart={(width, height) => {
+        const markers = milestoneMarkers(milestones, chartYears, width);
+        const step = yearStep(width, chartYears.length);
+        return (
+          <LineChart
+            width={width}
+            height={height}
+            key={`${inflationAdjusted ? 'inflationAdjusted' : 'notInflationAdjusted'}${logScale ? 'log' : 'linear'}${results.length > 0 ? results[0].at(-1)?.balance : null}`}
+            data={chartData}
+            syncId={syncId}
+            syncMethod="value"
+            margin={{ top: 5, ...CHART_SIDE_MARGINS, bottom: 5 }}
+          >
+            <CartesianGrid strokeDasharray="3 3" />
+            <XAxis dataKey="year" />
+            <YAxis
+              ticks={customYTicks} domain={customDomain}
+              scale={logScale ? 'log' : 'auto'}
+              tickFormatter={logScale ? (value: number) => logTickLabel(value) : yTickFormatter}
+              width={CHART_Y_AXIS_WIDTH}
+              allowDataOverflow={true}
+            />
+            {showReadyRange && (
+              // Where the middle half of futures are ready, as on the ready-year bars.
+              <ReferenceArea
+                x1={readyRange![0]}
+                x2={readyRange![1]}
+                // Drawn as on the ready-year bars, so a single year has a width too.
+            shape={(shapeProps: RectProps) => <PaddedYears {...shapeProps} step={step} className="balance-ready-years" />}
+              />
+            )}
+            <Tooltip content={tooltip} />
+            {visibleLineKeys.map((key, index) => (
+              <Line
+                type="monotone"
+                dataKey={key}
+                stroke={seriesColors[key]}
+                strokeDasharray={key === 'deterministic' ? '6 4' : undefined}
+                strokeWidth={key === 'deterministic' || key === 'median' ? 2 : 1}
+                key={index}
+                isAnimationActive={false}
+                dot={false}
+              />
+            ))}
+            {showPlannedRetirement && (
+              <ReferenceLine
+                x={plannedRetirementYear}
+                stroke="#6c757d"
+                strokeDasharray="4 4"
+                label={{ value: retirementLabel, position: 'insideTopLeft', fill: '#6c757d' }}
+              />
+            )}
+            {markers.map((marker) => (
+              <ReferenceLine
+                key={`milestone-${marker.year}`}
+                x={marker.year}
+                stroke={MILESTONE_COLOR}
+                strokeDasharray="2 3"
+                label={<MilestoneLabel marker={marker} />}
+              />
+            ))}
+            {readyLinePoints > 0 && (
+              <Line
+                type="monotone"
+                dataKey="readyLine"
+                name={readyLine?.label}
+                stroke={READY_LINE_COLOR}
+                strokeWidth={3}
+                key="readyLine"
+                isAnimationActive={false}
+                // A line needs two points; with only one visible (retiring next
+                // year), draw a dot so it doesn't silently disappear.
+                dot={readyLinePoints === 1 ? { r: 5, fill: READY_LINE_COLOR, stroke: READY_LINE_COLOR } : false}
+              />
+            )}
+          </LineChart>
+        );
+      }} />
     </ResponsiveContainer>
   )
 }

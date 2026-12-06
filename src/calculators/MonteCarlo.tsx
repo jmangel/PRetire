@@ -58,6 +58,11 @@ export type MonteCarloResponse = {
    * year), or no year left to retire in before the end year.
    */
   readyLine?: ReadyLineData;
+  /**
+   * The plan's named milestones that have a date, for the chart's markers.
+   * They don't change the results: each row on one already has its date.
+   */
+  milestones?: ChartMilestone[];
 };
 
 /** The first simulated year: the simulation starts next year. */
@@ -150,8 +155,25 @@ export const parsePlanInputs = (formData: FormData): PlanInputs => {
   };
 };
 
-const run = async (formData: FormData): Promise<MonteCarloResponse> =>
-  simulatePlan(parsePlanInputs(formData));
+/** A named milestone, as the chart marks it. */
+export type ChartMilestone = { name: string; date: string; year: number };
+
+/** The named milestones the form submitted, without the ones that have no date. */
+export const parseChartMilestones = (formData: FormData): ChartMilestone[] => {
+  const names = formData.getAll('milestones[][name]').map(String);
+  return formData
+    .getAll('milestones[][date]')
+    .map(String)
+    .flatMap((date, index) => {
+      const year = new Date(date).getUTCFullYear();
+      return date !== '' && Number.isFinite(year) ? [{ name: names[index] ?? '', date, year }] : [];
+    });
+};
+
+const run = async (formData: FormData): Promise<MonteCarloResponse> => ({
+  ...simulatePlan(parsePlanInputs(formData)),
+  milestones: parseChartMilestones(formData),
+});
 
 type PlanInputs = {
   startingBalance: number;

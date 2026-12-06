@@ -1,4 +1,4 @@
-import run, { alreadyRetiredDate, incomeEnd, parseConfidence, parseJobs, parseLifeEvents, parsePlanInputs, parseRetirementMode } from './MonteCarlo';
+import run, { alreadyRetiredDate, incomeEnd, parseChartMilestones, parseConfidence, parseJobs, parseLifeEvents, parsePlanInputs, parseRetirementMode } from './MonteCarlo';
 
 const jobsFormData = (
   jobs: Array<{ income: string; adjustForInflation: boolean; endKind?: string; endDate?: string; endsSooner?: boolean }>
@@ -20,6 +20,21 @@ const jobsFormData = (
   });
   return formData;
 };
+
+describe('parseChartMilestones', () => {
+  test('reads each named milestone that has a date, as its year', () => {
+    const formData = new FormData();
+    [['Kids start college', '2035-09-01'], ['No date yet', ''], ['Bad date', 'abc'], ['', '2040-01-01']].forEach(([name, date]) => {
+      formData.append('milestones[][name]', name);
+      formData.append('milestones[][date]', date);
+    });
+    expect(parseChartMilestones(formData)).toEqual([
+      { name: 'Kids start college', date: '2035-09-01', year: 2035 },
+      { name: '', date: '2040-01-01', year: 2040 },
+    ]);
+    expect(parseChartMilestones(new FormData())).toEqual([]);
+  });
+});
 
 describe('parseJobs', () => {
   test('keeps each inflation toggle on its own job when an earlier one is off', () => {
@@ -208,6 +223,17 @@ describe('run', () => {
 
     expect(response.mode).toBe('ready');
     expect(response.readyLine?.plannedRetirement).toBeUndefined();
+  });
+
+  test('returns the named milestones for the chart', async () => {
+    const formData = planFormData({ mode: 'ready' });
+    formData.append('milestones[][name]', 'Kids start college');
+    formData.append('milestones[][date]', `${startYearForRun + 3}-09-01`);
+    const response = await run(formData);
+
+    expect(response.milestones).toEqual([
+      { name: 'Kids start college', date: `${startYearForRun + 3}-09-01`, year: startYearForRun + 3 },
+    ]);
   });
 
   test('"No later than" before the plan starts runs as already retired', async () => {
