@@ -198,6 +198,9 @@ export type MonteCarloResult = Array<{
   inflationAdjustedMonthlyExpenses: number;
 }>;
 
+/** Whether the money lasts in this future: the balance never goes below zero. */
+export const moneyLasts = (result: MonteCarloResult) => result.every(({ balance }) => balance >= 0);
+
 const happensIn = (lifeEvent: LifeEvent, year: number) =>
   !lifeEvent.atRetirement && !!lifeEvent.date && lifeEvent.date.getUTCFullYear() === year;
 
