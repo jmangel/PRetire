@@ -73,6 +73,22 @@ describe('successSentences', () => {
     ]);
   });
 
+  // As the saved scenario summaries round them, so the card and the library agree.
+  test('never rounds a success rate to 100% while some futures fail, or to 0% while some succeed', () => {
+    expect(successSentences({ ...summary, successRate: 0.997 })[0]).toMatch(/lasts in 99% of these futures/);
+    expect(successSentences({ ...summary, successRate: 0.004 })[0]).toMatch(/lasts in 1% of these futures/);
+    expect(
+      successSentences(
+        { ...summary, neverReady: 0.38, forcedOut: 0.38, successRate: 0.996, readySuccessRate: 0.999, forcedSuccessRate: 0.003 },
+        2048
+      )
+    ).toEqual([
+      'Of the futures that reach the green ready line and retire then, the money lasts in 99%.',
+      'Of those that stop working in 2048 without being ready, it lasts in 1%.',
+      'Overall, the money lasts in 99% of these futures.',
+    ]);
+  });
+
   test('separates futures that reach the line from those forced out before they do', () => {
     expect(
       successSentences(

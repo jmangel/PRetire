@@ -2,7 +2,10 @@ import { Form } from 'react-bootstrap';
 import { ForcedCause, ReadyYearSummary, notReadyBreakdown } from '../calculators/ReadyLine';
 import { MAX_CONFIDENCE, MIN_CONFIDENCE, SimulationMode } from '../calculators/MonteCarlo';
 import { formatPlannedDate } from '../formatDate';
+import { wholePercent } from '../resultSummary';
 
+// Shares of futures, also used to decide which sentences show. Success rates
+// use wholePercent, as saved summaries do, so the card and the library agree.
 const percent = (share: number) => Math.round(share * 100);
 
 /** When futures that aren't ready are forced to retire, by its cause. */
@@ -81,27 +84,27 @@ export const successSentences = (summary: ReadyYearSummary, workEndYear?: number
   if (percent(neverReady) === 0) {
     return [
       'If you re-check every year and retire once your balance reaches the green ready line, ' +
-        `the money lasts in ${percent(successRate)}% of these futures.`,
+        `the money lasts in ${wholePercent(successRate)}% of these futures.`,
     ];
   }
 
   const text = [];
   if (percent(1 - neverReady) > 0 && readySuccessRate !== undefined) {
     text.push(
-      `Of the futures that reach the green ready line and retire then, the money lasts in ${percent(readySuccessRate)}%.`
+      `Of the futures that reach the green ready line and retire then, the money lasts in ${wholePercent(readySuccessRate)}%.`
     );
   }
   if (workEndYear !== undefined && percent(forcedOut) > 0 && forcedSuccessRate !== undefined) {
     text.push(
       text.length > 0
-        ? `Of those that stop working in ${workEndYear} without being ready, it lasts in ${percent(forcedSuccessRate)}%.`
-        : `Of the futures that stop working in ${workEndYear} without being ready, the money lasts in ${percent(forcedSuccessRate)}%.`
+        ? `Of those that stop working in ${workEndYear} without being ready, it lasts in ${wholePercent(forcedSuccessRate)}%.`
+        : `Of the futures that stop working in ${workEndYear} without being ready, the money lasts in ${wholePercent(forcedSuccessRate)}%.`
     );
     // Practically every future is in that one group, so an overall rate
     // would only repeat it.
     if (text.length === 1 && percent(forcedOut) === 100) return text;
   }
-  text.push(`Overall, the money lasts in ${percent(successRate)}% of these futures.`);
+  text.push(`Overall, the money lasts in ${wholePercent(successRate)}% of these futures.`);
   return text;
 };
 
