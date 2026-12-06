@@ -115,12 +115,14 @@ describe('MonteCarloForm income buttons and warning', () => {
   test('on a date: warns only when retirement is not after the start', () => {
     const { all } = renderForm();
     fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '30000' } });
-    fireEvent.change(all('startDate')[0], { target: { value: '2050-01-01' } });
+    fireEvent.change(all('startDate')[0], { target: { value: `${laterYear}-01-01` } });
     fireEvent.click(screen.getByLabelText('On a date:'));
-    fireEvent.change(screen.getByLabelText('Retirement date'), { target: { value: '2045-06-30' } });
-    expect(screen.getByText(/retire on June 30, 2045, before it starts, so it never pays/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Retirement date'), { target: { value: `${laterYear - 5}-06-30` } });
+    expect(
+      screen.getByText(new RegExp(`retire on June 30, ${laterYear - 5}, before it starts, so it never pays`))
+    ).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Retirement date'), { target: { value: '2055-01-01' } });
+    fireEvent.change(screen.getByLabelText('Retirement date'), { target: { value: `${laterYear + 5}-01-01` } });
     expect(screen.queryByText(/never pays/)).not.toBeInTheDocument();
   });
 
