@@ -34,15 +34,21 @@ export const incomeNeverPaysWarning = ({
   if (mode === 'retired') {
     return `You're already retired, so income that ends at Retirement never pays. ${DID_YOU_MEAN}`;
   }
-  // Income that has already started pays until retirement.
-  if (startDate === '' || startDate <= planStart) return undefined;
   if (mode === 'date') {
-    if (retirementDate === '' || retirementDate > startDate) return undefined;
-    return (
-      `This income ends when you retire on ${formatPlannedDate(new Date(retirementDate))}, ` +
-      `before it starts, so it never pays. ${DID_YOU_MEAN}`
-    );
+    if (retirementDate === '') return undefined;
+    const on = formatPlannedDate(new Date(retirementDate));
+    // Like already retired, whenever the income starts.
+    if (retirementDate < planStart) {
+      return `This income ends when you retire on ${on}, before the plan starts, so it never pays. ${DID_YOU_MEAN}`;
+    }
+    if (startDate === '' || retirementDate > startDate) return undefined;
+    return `This income ends when you retire on ${on}, before it starts, so it never pays. ${DID_YOU_MEAN}`;
   }
+  // When ready, a future retires at the end of a year, so work income stops
+  // on Jan 1 of the next year at the earliest. Income that starts in the
+  // plan's first year (or has started) always pays for a while.
+  if (startDate === '') return undefined;
   const startYear = new Date(startDate).getUTCFullYear();
+  if (startYear <= Number(planStart.slice(0, 4))) return undefined;
   return `This income ends when you retire. In futures that retire before ${startYear}, it never pays. ${DID_YOU_MEAN}`;
 };

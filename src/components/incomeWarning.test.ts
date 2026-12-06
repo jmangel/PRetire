@@ -24,6 +24,11 @@ describe('incomeNeverPaysWarning', () => {
   test('no warning for income that has started, or that does not end at Retirement', () => {
     expect(warn({ startDate: '' })).toBeUndefined();
     expect(warn({ startDate: '2027-01-01' })).toBeUndefined();
+    // No future retires before Jan 1 of the plan's second year, so income
+    // that starts in its first year always pays for a while.
+    expect(warn({ startDate: '2027-06-01' })).toBeUndefined();
+    expect(warn({ startDate: '2027-12-31' })).toBeUndefined();
+    expect(warn({ startDate: '2028-01-01' })).toMatch(/before 2028/);
     expect(warn({ startDate: '2020-05-01' })).toBeUndefined();
     expect(warn({ end: { kind: 'never', date: '' } })).toBeUndefined();
     expect(warn({ income: '' })).toBeUndefined();
@@ -38,6 +43,10 @@ describe('incomeNeverPaysWarning', () => {
     expect(warn({ mode: 'date', retirementDate: '2052-03-01' })).toMatch(/never pays/);
     expect(warn({ mode: 'date', retirementDate: '2055-01-01' })).toBeUndefined();
     expect(warn({ mode: 'date', retirementDate: '' })).toBeUndefined();
+    // A date before the plan starts: already retired, so it never pays.
+    expect(warn({ mode: 'date', retirementDate: '2025-06-30', startDate: '' })).toBe(
+      'This income ends when you retire on June 30, 2025, before the plan starts, so it never pays. Did you mean "Doesn\'t end"?'
+    );
   });
 
   test('already retired: any income that ends at Retirement never pays', () => {
