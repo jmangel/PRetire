@@ -108,17 +108,25 @@ type SettingsVersion1 = {
 export type SavedSettings = MonteCarloSettings | SettingsVersion1;
 
 /**
+ * Whether migrateSettings can read this file: version 2, or version 1, which
+ * has no version. A file from a newer app (or with a version this app never
+ * wrote) can't be read as version 1.
+ */
+export const hasKnownSettingsVersion = (settings: object) => {
+  const { version } = settings as { version?: unknown };
+  return version === undefined || version === SETTINGS_VERSION;
+};
+
+/**
  * Brings a settings file saved by an earlier version up to date, so it gives
  * the same results it did then.
  */
 export const migrateSettings = (imported: SavedSettings): MonteCarloSettings => {
   if (imported.version === SETTINGS_VERSION) return imported;
-  // Only version 1 files have no version. A file from a newer app (or with a
-  // version this app never wrote) can't be read as version 1.
-  // (The types allow no other version, but a file can hold anything.)
-  const { version } = imported as { version?: unknown };
-  if (version !== undefined) {
-    throw new Error(`Unknown settings version: ${JSON.stringify(version)}`);
+  // The types allow no other version, but a file can hold anything. Files
+  // are checked with hasKnownSettingsVersion before they get here.
+  if (!hasKnownSettingsVersion(imported)) {
+    throw new Error(`Unknown settings version: ${JSON.stringify((imported as { version?: unknown }).version)}`);
   }
   return toVersion2(withRetirement(imported));
 };

@@ -20,6 +20,7 @@ import {
   MonteCarloSettings,
   SETTINGS_VERSION,
   SavedSettings,
+  hasKnownSettingsVersion,
   migrateSettings,
 } from '../calculators/Settings';
 import ScenarioTagsDialog from './ScenarioTagsDialog';
@@ -233,10 +234,12 @@ const SuccessRateField = ({
   );
 };
 
-// Saved scenarios and imported files can be of any settings version; they're
-// brought up to date when loaded.
+// Saved scenarios and imported files can be of any earlier settings version;
+// they're brought up to date when loaded. One of a version this app doesn't
+// know is refused, so it never reaches the scenario list.
 const isMonteCarloSettings = (settings: unknown): settings is SavedSettings => {
   if (!settings || typeof settings !== 'object') return false;
+  if (!hasKnownSettingsVersion(settings)) return false;
   const candidate = settings as SavedSettings;
   const hasArray = (value: unknown): value is unknown[] =>
     Array.isArray(value);

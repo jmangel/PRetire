@@ -214,7 +214,7 @@ describe('run', () => {
     const response = await run(planFormData({ mode: 'ready', noLaterThan: `${startYearForRun - 2}-03-01` }));
 
     // No work income is left, so there's no year to retire in: the results
-    // show the success rate, with the job paying nothing.
+    // show the success rate.
     expect(response.readyLine).toBeUndefined();
     expect(response.results.length).toBeGreaterThan(0);
   });

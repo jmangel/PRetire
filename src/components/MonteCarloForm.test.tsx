@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import MonteCarloForm, { axisDollarFormatter, compactDollarFormatter } from './MonteCarloForm';
 import { JOB_FIELD_NAMES, parseJobs } from '../calculators/MonteCarlo';
+import { STORAGE_KEY } from '../savedScenarios';
 
 // The page wraps the form in <fetcher.Form id="monte-carlo-form">; a plain
 // form with that id is enough for these tests.
@@ -107,6 +108,36 @@ describe('MonteCarloForm settings export and import', () => {
     importSettings(form, settings);
     await waitFor(() => expect(all('postTaxAnnualIncome')[0].value).toBe('42000'));
     expect(screen.queryByText(/Unable to import settings/)).toBeNull();
+  });
+
+  test('a settings file of a version this app does not know is refused and changes nothing', async () => {
+    const readExport = captureExport();
+    const { form, all } = renderForm();
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+    fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '55555' } });
+
+    importSettings(form, { ...settings, version: 3, jobs: [{ ...settings.jobs[0], postTaxAnnualIncome: '42000' }] });
+    await screen.findByText(/Unable to import settings/);
+    expect(all('postTaxAnnualIncome')[0].value).toBe('55555');
+  });
+
+  test('a backup keeps out scenarios of a version this app does not know', async () => {
+    const readExport = captureExport();
+    const { form } = renderForm();
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+    const scenario = (id: string, scenarioSettings: object) => ({
+      id, name: id, savedAt: '2026-12-01T00:00:00.000Z', tags: { dimensions: {}, labels: [] }, settings: scenarioSettings,
+    });
+
+    importSettings(form, {
+      pretireScenariosBackup: 1,
+      scenarios: [scenario('Current', settings), scenario('Newer app', { ...settings, version: 3 })],
+    });
+    await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).not.toBeNull());
+    const stored = JSON.parse(window.localStorage.getItem(STORAGE_KEY) as string);
+    expect(stored.scenarios.map((saved: { name: string }) => saved.name)).toEqual(['Current']);
   });
 
   test('inflation switches export as true/false and import back to their own jobs', async () => {

@@ -1,4 +1,4 @@
-import { MonteCarloSettings, SavedSettings, migrateSettings } from './Settings';
+import { MonteCarloSettings, SavedSettings, hasKnownSettingsVersion, migrateSettings } from './Settings';
 
 const job = (fields: Record<string, unknown>) => ({
   name: '',
@@ -29,6 +29,13 @@ describe('migrateSettings', () => {
       { version: 2, retirement: { mode: 'retired', confidence: '85', date: '', noLaterThan: '' } }
     );
     expect(migrateSettings(current)).toBe(current);
+  });
+
+  test('knows version 2 and version 1 (no version) only', () => {
+    expect(hasKnownSettingsVersion({ version: 2 })).toBe(true);
+    expect(hasKnownSettingsVersion({})).toBe(true);
+    expect(hasKnownSettingsVersion({ version: 3 })).toBe(false);
+    expect(hasKnownSettingsVersion({ version: '2' })).toBe(false);
   });
 
   test('refuses a version it does not know', () => {
