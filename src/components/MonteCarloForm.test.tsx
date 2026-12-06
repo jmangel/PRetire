@@ -1478,6 +1478,22 @@ describe('MonteCarloForm result summaries', () => {
     expect(stored()[0].summary).toMatchObject({ successRate: 0 });
   });
 
+  test("a pick's run counts even when the page never shows it as running", async () => {
+    const { form, run, setFetcher, submit } = renderWithRuns();
+    saveAs('First');
+    fireEvent.change(balance(form), { target: { value: '777' } });
+    saveAs('Second');
+    run();
+    const select = screen.getByLabelText('Saved scenarios') as HTMLSelectElement;
+
+    fireEvent.change(select, { target: { value: stored()[0].id } });
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    // A quick run starts and finishes within one update: the fetcher goes
+    // from idle straight to idle with new results.
+    setFetcher({ state: 'idle', data: response(allFail) });
+    expect(stored()[0].summary).toMatchObject({ successRate: 0 });
+  });
+
   test("a run doesn't bring back a scenario another tab deleted, or fail when the browser refuses", () => {
     const { run } = renderWithRuns();
     saveAs('Plan');
