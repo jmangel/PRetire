@@ -1,4 +1,4 @@
-import { AssetClass, Inflation, Job, LifeEvent, MonteCarloResult } from "./PlanInputs";
+import { AssetClass, AtRetirement, Inflation, Job, LifeEvent, MonteCarloResult } from "./PlanInputs";
 import { averageMarkets, buildCalendar, drawMarkets, endingBy, simulateFutures } from "./Futures";
 import { ReadyLineData, computeReadyLine, readyFutures, readyLineAt } from "./ReadyLine";
 
@@ -216,22 +216,21 @@ export default run;
 type JobInit = ConstructorParameters<typeof Job>[0];
 
 /**
- * Every field of an income source, in one place, with how each is stored:
- * 'number' fields are parsed as numbers on submit, 'boolean' fields are
- * switches, and 'string' fields are kept as text. The form's settings export
- * and import and parseJobs all read this list, so adding a field here is what
- * makes it saved, restored, and submitted. (Before, each of those had its own
- * copy, and missing one silently dropped the field.) `satisfies` keeps the
- * list in step with the fields Job accepts.
+ * Every field of an income source but its end, in one place, with how each
+ * is stored: 'number' fields are parsed as numbers on submit, 'boolean'
+ * fields are switches, and 'string' fields are kept as text. The form's
+ * settings export and import and parseJobs all read this list, so adding a
+ * field here is what makes it saved, restored, and submitted. (Before, each
+ * of those had its own copy, and missing one silently dropped the field.)
+ * `satisfies` keeps the list in step with the fields Job accepts. The end
+ * comes from the Ends picker instead (see incomeEnd).
  */
 export const JOB_FIELDS = {
   name: 'string',
   postTaxAnnualIncome: 'number',
   adjustForInflation: 'boolean',
   startDate: 'string',
-  endDate: 'string',
-  atRetirement: 'string',
-} as const satisfies Record<keyof JobInit, 'string' | 'number' | 'boolean'>;
+} as const satisfies Record<Exclude<keyof JobInit, 'endDate' | 'atRetirement'>, 'string' | 'number' | 'boolean'>;
 
 export type JobField = keyof typeof JOB_FIELDS;
 
@@ -244,54 +243,78 @@ type SubmittedJobField = Exclude<JobField, 'adjustForInflation'>;
 // One zipped form row: 'number' fields arrive parsed, the rest as text.
 type SubmittedJobRow = {
   [K in SubmittedJobField]: typeof JOB_FIELDS[K] extends 'number' ? number : string;
+} & {
+  endKind?: string;
+  endDate?: string;
+};
+
+/**
+ * Checkboxes only appear in FormData when checked, so their values can't be
+ * zipped by position like the other fields. Each per-row box submits its
+ * row index instead (see MonteCarloForm); these are the checked rows.
+ */
+const checkedRows = (formData: FormData, key: string) => new Set(formData.getAll(key).map(String));
+
+/**
+ * The engine reads an income's end the way it did before the Ends picker:
+ * as an income type ('stops' at retirement, or 'unaffected') and an end date.
+ * - Retirement: stops at retirement, or on the date if sooner and checked.
+ * - A date: on its own date, also after retiring.
+ * - Doesn't end: on its own dates, with no end date.
+ */
+export const incomeEnd = (
+  kind: string | undefined,
+  date: string | undefined,
+  sooner: boolean
+): { atRetirement: AtRetirement; endDate: string } => {
+  const text = String(date ?? '');
+  if (kind === 'date') return { atRetirement: 'unaffected', endDate: text };
+  if (kind === 'never') return { atRetirement: 'unaffected', endDate: '' };
+  return { atRetirement: 'stops', endDate: sooner ? text : '' };
 };
 
 export const parseJobs = (formData: FormData): Job[] => {
-  // Checkboxes only appear in FormData when checked, so their values can't be
-  // zipped by position like the other fields. Each toggle submits its row
-  // index instead (see MonteCarloForm).
-  const inflationAdjustedRows = new Set(
-    formData.getAll('jobs[][adjustForInflation]').map(String)
-  );
+  const inflationAdjustedRows = checkedRows(formData, 'jobs[][adjustForInflation]');
+  const endsSoonerRows = checkedRows(formData, 'jobs[][endsSooner]');
 
   const submittedFields = JOB_FIELD_NAMES.filter(
     (field): field is SubmittedJobField => field !== 'adjustForInflation'
   );
 
-  return zipFormDataArrays<SubmittedJobRow>(
-    formData,
-    submittedFields.map((field) => ({
+  return zipFormDataArrays<SubmittedJobRow>(formData, [
+    ...submittedFields.map((field) => ({
       formDataKey: `jobs[][${field}]`,
       resultsKey: field,
       isNum: JOB_FIELDS[field] === 'number',
-    }))
-  ).map((job, index) =>
+    })),
+    { formDataKey: 'jobs[][endKind]', resultsKey: 'endKind', isNum: false },
+    { formDataKey: 'jobs[][endDate]', resultsKey: 'endDate', isNum: false },
+  ]).map(({ endKind, endDate, ...job }, index) =>
     new Job({
       ...job,
       adjustForInflation: inflationAdjustedRows.has(String(index)) ? 'on' : '',
+      ...incomeEnd(endKind, endDate, endsSoonerRows.has(String(index))),
     })
   );
 };
 
-export const parseLifeEvents = (formData: FormData): LifeEvent[] => {
-  // Like the jobs' inflation switches, each "At retirement" switch submits
-  // its row index, since unchecked boxes are left out of the form data.
-  const atRetirementRows = new Set(formData.getAll('life_events[][atRetirement]').map(String));
-
-  return zipFormDataArrays<{ name: string; balanceChange: string; monthlyExpensesChange: string; date: string }>(formData, [
+export const parseLifeEvents = (formData: FormData): LifeEvent[] =>
+  zipFormDataArrays<{ name: string; balanceChange: string; monthlyExpensesChange: string; onKind?: string; date?: string }>(formData, [
     { formDataKey: 'life_events[][name]', resultsKey: 'name', isNum: false },
     { formDataKey: 'life_events[][balanceChange]', resultsKey: 'balanceChange', isNum: true },
     { formDataKey: 'life_events[][monthlyExpensesChange]', resultsKey: 'monthlyExpensesChange', isNum: true },
+    { formDataKey: 'life_events[][onKind]', resultsKey: 'onKind', isNum: false },
     { formDataKey: 'life_events[][date]', resultsKey: 'date', isNum: false },
-  ]).map((lifeEvent, index) =>
-    new LifeEvent({
+  ]).map(({ onKind, date, ...lifeEvent }) => {
+    const atRetirement = onKind === 'retirement';
+    return new LifeEvent({
       ...lifeEvent,
       balanceChange: String(lifeEvent.balanceChange),
       monthlyExpensesChange: String(lifeEvent.monthlyExpensesChange),
-      atRetirement: atRetirementRows.has(String(index)),
-    })
-  );
-};
+      date: atRetirement ? '' : String(date ?? ''),
+      atRetirement,
+    });
+  });
 
 const zipFormDataArrays = <T extends {}>(
   formData: FormData,

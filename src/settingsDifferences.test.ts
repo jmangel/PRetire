@@ -1,15 +1,21 @@
 import { describeDifferences } from './settingsDifferences';
-import type { MonteCarloSettings } from './calculators/Settings';
+import type { MonteCarloSettings, SavedSettings } from './calculators/Settings';
 
 const base: MonteCarloSettings = {
+  version: 2,
   startingBalance: '1000000',
   monthlyExpenses: '-4000',
   endYear: '2100',
-  jobs: [{ name: 'Job', postTaxAnnualIncome: '60000', adjustForInflation: true, startDate: '', endDate: '2040-01-01', atRetirement: 'stops' }],
-  life_events: [{ name: '', date: '', balanceChange: '0', monthlyExpensesChange: '0' }],
+  retirement: { mode: 'ready', confidence: '90', date: '', noLaterThan: '' },
+  jobs: [{ name: 'Job', postTaxAnnualIncome: '60000', adjustForInflation: true, startDate: '', end: { kind: 'retirement', date: '2040-01-01' } }],
+  life_events: [{ name: '', balanceChange: '0', monthlyExpensesChange: '0', on: { kind: 'date', date: '' } }],
   inflation: { averageAnnualReturnPercentage: '2.5', standardDeviationPercentage: '1' },
   asset_classes: [{ name: 'Stocks', allocationPercentage: '100', averageAnnualReturnPercentage: '9.9', standardDeviationPercentage: '19.7' }],
 };
+const retiring = (retirement: Partial<MonteCarloSettings['retirement']>): MonteCarloSettings => ({
+  ...base,
+  retirement: { ...base.retirement, ...retirement },
+});
 
 describe('describeDifferences', () => {
   test('nothing differs', () => {
@@ -30,20 +36,45 @@ describe('describeDifferences', () => {
     const raise = { ...base, jobs: [{ ...base.jobs[0], postTaxAnnualIncome: '70000' }] };
     expect(describeDifferences(raise, base)).toEqual(['Income: same number, different details']);
 
-    const house = { ...base, life_events: [{ name: 'Buy house', date: '2030-01-01', balanceChange: '-200000', monthlyExpensesChange: '0' }] };
+    const house: MonteCarloSettings = {
+      ...base,
+      life_events: [{ name: 'Buy house', balanceChange: '-200000', monthlyExpensesChange: '0', on: { kind: 'date', date: '2030-01-01' } }],
+    };
     expect(describeDifferences(house, base)).toEqual(['Life events: 1 life event vs 0 life events']);
   });
 
-  test('when you retire and the desired success rate', () => {
-    const ready = { ...base, retirement: { mode: 'ready' as const, confidence: '90', date: '' } };
-    const onDate = { ...base, retirement: { mode: 'date' as const, confidence: '85', date: '2045-01-01' } };
-    expect(describeDifferences(onDate, ready)).toEqual([
-      'Retire: on 2045-01-01 vs as soon as ready',
+  test('when income ends', () => {
+    const never: MonteCarloSettings = { ...base, jobs: [{ ...base.jobs[0], end: { kind: 'never' } }] };
+    expect(describeDifferences(never, base)).toEqual(['Income: same number, different details']);
+  });
+
+  test('when you retire, "No later than" and the desired success rate', () => {
+    const onDate = retiring({ mode: 'date', confidence: '85', date: '2045-01-01' });
+    expect(describeDifferences(onDate, base)).toEqual([
+      'Retire: on 2045-01-01 vs when ready',
       'Desired success rate: 85% vs 90%',
     ]);
-    expect(describeDifferences(ready, { ...ready })).toEqual([]);
-    // A settings file without the retirement setting isn't compared on it.
-    expect(describeDifferences(base, ready)).toEqual([]);
+    expect(describeDifferences(retiring({ mode: 'retired' }), base)).toEqual(['Retire: already retired vs when ready']);
+
+    expect(describeDifferences(retiring({ noLaterThan: '2045-03-01' }), base)).toEqual([
+      'No later than: 2045-03-01 vs none',
+    ]);
+    // It only applies when retiring when ready.
+    expect(
+      describeDifferences(retiring({ mode: 'retired', noLaterThan: '2045-03-01' }), retiring({ mode: 'retired' }))
+    ).toEqual([]);
+  });
+
+  test('compares a scenario saved by an older version after bringing it up to date', () => {
+    const version1 = {
+      ...base,
+      version: undefined,
+      retirement: { mode: 'ready', confidence: '90', date: '' },
+      jobs: [{ name: 'Job', postTaxAnnualIncome: '60000', adjustForInflation: true, startDate: '', endDate: '2040-01-01', atRetirement: 'stops' }],
+      life_events: [{ name: '', date: '', balanceChange: '0', monthlyExpensesChange: '0', atRetirement: false }],
+    } as unknown as SavedSettings;
+    expect(describeDifferences(version1, base)).toEqual([]);
+    expect(describeDifferences(base, version1)).toEqual([]);
   });
 
   test('inflation and allocation', () => {

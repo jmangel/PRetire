@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
-import { JOB_FIELD_NAMES, MonteCarloResponse, parsePlanInputs, simulatePlan } from './MonteCarlo';
-import { MonteCarloSettings, migrateSettings } from './Settings';
+import { MonteCarloResponse, parsePlanInputs, simulatePlan } from './MonteCarlo';
+import { SavedSettings, migrateSettings } from './Settings';
+import { formDataFor } from './golden/formDataFor';
 import { forcedCause, readyLineAt, readyOutcomes, summarizeReadyYears } from './ReadyLine';
 import { MonteCarloResult } from './PlanInputs';
 
@@ -11,8 +12,9 @@ import { MonteCarloResult } from './PlanInputs';
  * built around small hand-checked cases, can miss.
  *
  * Each file in golden/scenarios is a settings file as the form exports it
- * (older ones as earlier versions exported them). It's migrated, read the
- * way the form submits it, and simulated with seeded random numbers on a
+ * (older ones as earlier versions exported them, which also tests their
+ * migration). It's migrated, read the way the form submits it (see
+ * golden/formDataFor), and simulated with seeded random numbers on a
  * fixed date, so results are the same on every run. golden/expected holds the
  * results.
  *
@@ -49,48 +51,6 @@ const seededRandom = (seed: number) => {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-};
-
-/**
- * The form data the form submits for these settings. Switches submit their
- * row index, and the retirement date is disabled (so left out) unless the
- * plan retires on a date. See MonteCarloForm.
- */
-const formDataFor = (settings: MonteCarloSettings) => {
-  const formData = new FormData();
-  formData.append('startingBalance', settings.startingBalance);
-  formData.append('monthlyExpenses', settings.monthlyExpenses);
-  formData.append('endYear', settings.endYear);
-  const retirement = settings.retirement!;
-  formData.append('retirement[mode]', retirement.mode);
-  if (retirement.mode === 'date') formData.append('retirement[date]', retirement.date);
-  formData.append('retirement[confidence]', retirement.confidence);
-
-  settings.jobs.forEach((job, index) => {
-    JOB_FIELD_NAMES.forEach((field) => {
-      if (field === 'adjustForInflation') {
-        if (job.adjustForInflation) formData.append('jobs[][adjustForInflation]', String(index));
-      } else {
-        formData.append(`jobs[][${field}]`, String(job[field] ?? ''));
-      }
-    });
-  });
-  settings.life_events.forEach((event, index) => {
-    formData.append('life_events[][name]', event.name);
-    formData.append('life_events[][date]', event.date);
-    if (event.atRetirement) formData.append('life_events[][atRetirement]', String(index));
-    formData.append('life_events[][balanceChange]', event.balanceChange);
-    formData.append('life_events[][monthlyExpensesChange]', event.monthlyExpensesChange);
-  });
-  formData.append('inflation[averageAnnualReturnPercentage]', settings.inflation.averageAnnualReturnPercentage);
-  formData.append('inflation[standardDeviationPercentage]', settings.inflation.standardDeviationPercentage);
-  settings.asset_classes.forEach((assetClass) => {
-    formData.append('asset_classes[][name]', assetClass.name);
-    formData.append('asset_classes[][allocationPercentage]', assetClass.allocationPercentage);
-    formData.append('asset_classes[][averageAnnualReturnPercentage]', assetClass.averageAnnualReturnPercentage);
-    formData.append('asset_classes[][standardDeviationPercentage]', assetClass.standardDeviationPercentage);
-  });
-  return formData;
 };
 
 const cents = (value: number) => Math.round(value * 100) / 100;
@@ -227,7 +187,7 @@ describe('golden plans', () => {
   });
 
   test.each(scenarioNames)('%s', (name) => {
-    const settings: MonteCarloSettings = JSON.parse(
+    const settings: SavedSettings = JSON.parse(
       fs.readFileSync(path.join(SCENARIOS_DIR, `${name}.json`), 'utf8')
     );
     const plan = parsePlanInputs(formDataFor(migrateSettings(settings)));

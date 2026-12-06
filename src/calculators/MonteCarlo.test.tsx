@@ -1,7 +1,7 @@
-import run, { alreadyRetiredDate, parseConfidence, parseJobs, parseLifeEvents, parsePlanInputs, parseRetirementMode } from './MonteCarlo';
+import run, { alreadyRetiredDate, incomeEnd, parseConfidence, parseJobs, parseLifeEvents, parsePlanInputs, parseRetirementMode } from './MonteCarlo';
 
 const jobsFormData = (
-  jobs: Array<{ income: string; adjustForInflation: boolean; atRetirement?: string }>
+  jobs: Array<{ income: string; adjustForInflation: boolean; endKind?: string; endDate?: string; endsSooner?: boolean }>
 ) => {
   const formData = new FormData();
   jobs.forEach((job, index) => {
@@ -13,10 +13,10 @@ const jobsFormData = (
       formData.append('jobs[][adjustForInflation]', String(index));
     }
     formData.append('jobs[][startDate]', '');
-    formData.append('jobs[][endDate]', '');
-    if (job.atRetirement !== undefined) {
-      formData.append('jobs[][atRetirement]', job.atRetirement);
-    }
+    if (job.endKind !== undefined) formData.append('jobs[][endKind]', job.endKind);
+    formData.append('jobs[][endDate]', job.endDate ?? '');
+    // Like the inflation switch, the "if sooner" box submits its row index.
+    if (job.endsSooner) formData.append('jobs[][endsSooner]', String(index));
   });
   return formData;
 };
@@ -52,31 +52,52 @@ describe('parseJobs', () => {
     expect(allOff.map((job) => job.adjustForInflation)).toEqual([false, false]);
   });
 
-  test('reads each income source\'s "At retirement" option', () => {
+  test('reads when each income source ends as an income type and an end date', () => {
     const jobs = parseJobs(
       jobsFormData([
-        { income: '95000', adjustForInflation: true, atRetirement: 'stops' },
-        { income: '30000', adjustForInflation: true, atRetirement: 'unaffected' },
+        { income: '1', adjustForInflation: true, endKind: 'retirement', endDate: '2040-06-01' },
+        { income: '2', adjustForInflation: true, endKind: 'retirement', endDate: '2040-06-01', endsSooner: true },
+        { income: '3', adjustForInflation: true, endKind: 'date', endDate: '2040-06-01' },
+        { income: '4', adjustForInflation: true, endKind: 'never', endDate: '2040-06-01' },
       ])
     );
 
-    expect(jobs.map((job) => job.atRetirement)).toEqual(['stops', 'unaffected']);
+    expect(jobs.map((job) => job.atRetirement)).toEqual(['stops', 'stops', 'unaffected', 'unaffected']);
+    // The date counts only with "if sooner" checked, or as the end itself.
+    expect(jobs.map((job) => job.endDate)).toEqual([
+      undefined, new Date('2040-06-01'), new Date('2040-06-01'), undefined,
+    ]);
+  });
+
+  test('income with no end submitted ends at Retirement, like new rows', () => {
+    expect(parseJobs(jobsFormData([{ income: '1', adjustForInflation: true }]))[0].atRetirement).toBe('stops');
+  });
+});
+
+describe('incomeEnd', () => {
+  test('follows the table in the milestones plan', () => {
+    expect(incomeEnd('retirement', '', false)).toEqual({ atRetirement: 'stops', endDate: '' });
+    expect(incomeEnd('retirement', '2040-06-01', true)).toEqual({ atRetirement: 'stops', endDate: '2040-06-01' });
+    expect(incomeEnd('date', '2040-06-01', false)).toEqual({ atRetirement: 'unaffected', endDate: '2040-06-01' });
+    expect(incomeEnd('never', '2040-06-01', false)).toEqual({ atRetirement: 'unaffected', endDate: '' });
   });
 });
 
 describe('parseLifeEvents', () => {
-  test('keeps each "At retirement" switch on its own life event', () => {
+  test('a life event dated Retirement happens at retirement, on its own row', () => {
     const formData = new FormData();
-    ['House', 'Insurance'].forEach((name) => {
+    [['House', 'date', '2030-01-01'], ['Insurance', 'retirement', '2030-01-01']].forEach(([name, kind, date]) => {
       formData.append('life_events[][name]', name);
+      formData.append('life_events[][onKind]', kind);
+      formData.append('life_events[][date]', date);
       formData.append('life_events[][balanceChange]', '-1000');
       formData.append('life_events[][monthlyExpensesChange]', '0');
-      formData.append('life_events[][date]', '');
     });
-    formData.append('life_events[][atRetirement]', '1');
 
-    expect(parseLifeEvents(formData).map((event) => event.atRetirement)).toEqual([false, true]);
-    expect(parseLifeEvents(formData).map((event) => event.balanceChange)).toEqual([-1000, -1000]);
+    const events = parseLifeEvents(formData);
+    expect(events.map((event) => event.atRetirement)).toEqual([false, true]);
+    expect(events.map((event) => event.date)).toEqual([new Date('2030-01-01'), undefined]);
+    expect(events.map((event) => event.balanceChange)).toEqual([-1000, -1000]);
   });
 });
 
@@ -107,15 +128,15 @@ const planFormData = (retirement: Record<string, string>) => {
   Object.entries(retirement).forEach(([key, value]) => formData.append(`retirement[${key}]`, value));
   formData.append('retirement[confidence]', '90');
   [
-    ['Job', '90000', 'stops', ''],
-    ['Pension', '20000', 'unaffected', ''],
-  ].forEach(([name, income, atRetirement, endDate], index) => {
+    ['Job', '90000', 'retirement'],
+    ['Pension', '20000', 'never'],
+  ].forEach(([name, income, endKind], index) => {
     formData.append('jobs[][name]', name);
     formData.append('jobs[][postTaxAnnualIncome]', income);
     formData.append('jobs[][adjustForInflation]', String(index));
     formData.append('jobs[][startDate]', '');
-    formData.append('jobs[][endDate]', endDate);
-    formData.append('jobs[][atRetirement]', atRetirement);
+    formData.append('jobs[][endKind]', endKind);
+    formData.append('jobs[][endDate]', '');
   });
   formData.append('inflation[averageAnnualReturnPercentage]', '3');
   formData.append('inflation[standardDeviationPercentage]', '1');
