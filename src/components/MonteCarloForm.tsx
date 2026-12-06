@@ -1,9 +1,9 @@
-import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, Dispatch, SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Card, Col, Form, InputGroup, Nav, Row } from 'react-bootstrap';
 import { FetcherWithComponents } from 'react-router-dom';
 import HasManyRows from './HasManyRows';
 import ScenarioBar from './ScenarioBar';
-import { parseAtRetirement } from '../calculators/PlanInputs';
+import MilestoneDatePicker, { MilestoneDate } from './MilestoneDatePicker';
 import {
   JOB_FIELD_NAMES,
   JOB_FIELDS,
@@ -14,7 +14,16 @@ import {
   parseRetirementMode,
   simulationStartYear,
 } from '../calculators/MonteCarlo';
-import { JobSettings, MonteCarloSettings, migrateSettings } from '../calculators/Settings';
+import {
+  IncomeEnd,
+  JobSettings,
+  LifeEventDate,
+  MonteCarloSettings,
+  SETTINGS_VERSION,
+  SavedSettings,
+  hasKnownSettingsVersion,
+  migrateSettings,
+} from '../calculators/Settings';
 import ScenarioTagsDialog from './ScenarioTagsDialog';
 import ScenarioLibrary from './ScenarioLibrary';
 import { describeDifferences } from '../settingsDifferences';
@@ -25,7 +34,41 @@ import { useLastRun } from './useLastRun';
 
 const NUM_SETTINGS_TABS = 4;
 
-const LIFE_EVENT_FIELDS = ['name', 'date', 'balanceChange', 'monthlyExpensesChange'];
+// The date comes from the date picker instead (see lifeEventDates below).
+const LIFE_EVENT_FIELDS = ['name', 'balanceChange', 'monthlyExpensesChange'];
+
+// New income ends at Retirement; new life events are on a date.
+const DEFAULT_INCOME_END: MilestoneDate = { kind: 'retirement', date: '', sooner: false };
+const DEFAULT_LIFE_EVENT_DATE: MilestoneDate = { kind: 'date', date: '' };
+
+/** An income's saved end, as its Ends picker shows it. */
+const pickerFromIncomeEnd = (end?: IncomeEnd): MilestoneDate => {
+  if (end?.kind === 'date') return { kind: 'date', date: end.date };
+  if (end?.kind === 'never') return { kind: 'never', date: '' };
+  const date = end?.date ?? '';
+  return { kind: 'retirement', date, sooner: date !== '' };
+};
+
+/** What an Ends picker saves. A date that isn't used isn't saved. */
+const incomeEndFromPicker = ({ kind, date, sooner }: MilestoneDate): IncomeEnd => {
+  if (kind === 'date') return { kind, date };
+  if (kind === 'never') return { kind };
+  return { kind: 'retirement', date: sooner ? date : '' };
+};
+
+const pickerFromLifeEventDate = (on?: LifeEventDate): MilestoneDate =>
+  on?.kind === 'retirement' ? { kind: 'retirement', date: '' } : { kind: 'date', date: on?.date ?? '' };
+
+const lifeEventDateFromPicker = ({ kind, date }: MilestoneDate): LifeEventDate =>
+  kind === 'retirement' ? { kind } : { kind: 'date', date };
+
+/** Replace one row's value in a per-row list. */
+const setRow = <T,>(set: Dispatch<SetStateAction<T[]>>, index: number, value: T) =>
+  set((previous) => {
+    const next = [...previous];
+    next[index] = value;
+    return next;
+  });
 
 /** Short dollar amounts for the graph, like $856K or $1.46B. */
 export const compactDollarFormatter = (val: number) =>
@@ -180,6 +223,7 @@ const SuccessRateField = ({
       step={1}
       min={MIN_CONFIDENCE}
       max={MAX_CONFIDENCE}
+      aria-label="Desired success rate"
       value={text}
       onChange={(event) => {
         setText(event.target.value);
@@ -193,9 +237,17 @@ const SuccessRateField = ({
   );
 };
 
-const isMonteCarloSettings = (settings: unknown): settings is MonteCarloSettings => {
+// Saved scenarios and imported files can be of any earlier settings version;
+// they're brought up to date when loaded. One of a version this app doesn't
+// know is refused, so it never reaches the scenario list.
+const isMonteCarloSettings = (settings: unknown): settings is SavedSettings => {
   if (!settings || typeof settings !== 'object') return false;
-  const candidate = settings as MonteCarloSettings;
+  if (!hasKnownSettingsVersion(settings)) return false;
+  // Version 2 files are read as they are, so they must have retirement.
+  // (Version 1 files without it get one from migrateSettings.)
+  const { version, retirement } = settings as { version?: unknown; retirement?: unknown };
+  if (version !== undefined && (!retirement || typeof retirement !== 'object')) return false;
+  const candidate = settings as SavedSettings;
   const hasArray = (value: unknown): value is unknown[] =>
     Array.isArray(value);
   if (!hasArray(candidate.jobs) || !hasArray(candidate.life_events)) return false;
@@ -226,14 +278,19 @@ const MonteCarloForm = ({
   const [numJobs, setNumJobs] = useState(1);
   const [numLifeEvents, setNumLifeEvents] = useState(1);
   const [retirementMode, setRetirementMode] = useState<RetirementMode>('ready');
+  const [retirementDate, setRetirementDate] = useState('');
   // A fixed-date plan can't run without its date: otherwise work income
   // would just keep going to the end year.
-  const [hasRetirementDate, setHasRetirementDate] = useState(false);
-  const missingRetirementDate = retirementMode === 'date' && !hasRetirementDate;
-  // Which life events happen at retirement, by row. Their date field is
-  // read-only while the switch is on (not disabled: disabled fields are left
-  // out of the form data, which would shift every later row's date).
-  const [lifeEventsAtRetirement, setLifeEventsAtRetirement] = useState<boolean[]>([]);
+  const missingRetirementDate = retirementMode === 'date' && !retirementDate;
+  // The simulation starts next year. Retiring before then is the same as
+  // already being retired.
+  const planStart = `${simulationStartYear()}-01-01`;
+  const retiresBeforePlanStarts = retirementMode === 'date' && retirementDate !== '' && retirementDate < planStart;
+  const [hasNoLaterThan, setHasNoLaterThan] = useState(false);
+  // Each income's end and each life event's date, by row (see
+  // MilestoneDatePicker). Rows without one yet use the defaults.
+  const [incomeEnds, setIncomeEnds] = useState<MilestoneDate[]>([]);
+  const [lifeEventDates, setLifeEventDates] = useState<MilestoneDate[]>([]);
   const [numAssetClasses, setNumAssetClasses] = useState(2);
   const [activeSettingsTab, setActiveSettingsTab] = useState(0);
   const [exportFileName, setExportFileName] = useState('pretire-montecarlo-settings');
@@ -291,26 +348,27 @@ const MonteCarloForm = ({
       startingBalance: getSettingValue('startingBalance'),
       monthlyExpenses: getSettingValue('monthlyExpenses'),
       endYear: getSettingValue('endYear'),
+      version: SETTINGS_VERSION,
       retirement: {
         mode: retirementMode,
         confidence: getSettingValue('retirement[confidence]'),
         date: getSettingValue('retirement[date]'),
+        noLaterThan: hasNoLaterThan ? getSettingValue('retirement[noLaterThan]') : '',
       },
-      jobs: collectRepeatedGroup('jobs', JOB_FIELD_NAMES).map((row) => ({
+      jobs: collectRepeatedGroup('jobs', JOB_FIELD_NAMES).map((row, index) => ({
         ...(Object.fromEntries(
           JOB_FIELD_NAMES.map((field) => [
             field,
             JOB_FIELDS[field] === 'boolean' ? Boolean(row[field]) : String(row[field]),
           ])
-        ) as JobSettings),
-        atRetirement: parseAtRetirement(String(row.atRetirement)),
+        ) as Omit<JobSettings, 'end'>),
+        end: incomeEndFromPicker(incomeEnds[index] ?? DEFAULT_INCOME_END),
       })),
       life_events: collectRepeatedGroup('life_events', LIFE_EVENT_FIELDS).map((row, index) => ({
         name: String(row.name),
-        date: String(row.date),
         balanceChange: String(row.balanceChange),
         monthlyExpensesChange: String(row.monthlyExpensesChange),
-        atRetirement: Boolean(lifeEventsAtRetirement[index]),
+        on: lifeEventDateFromPicker(lifeEventDates[index] ?? DEFAULT_LIFE_EVENT_DATE),
       })),
       inflation: {
         averageAnnualReturnPercentage: getSettingValue(
@@ -359,7 +417,7 @@ const MonteCarloForm = ({
     form: HTMLFormElement,
     groupName: string,
     fields: string[],
-    values: Array<Record<string, string | boolean>>
+    values: Array<Record<string, unknown>>
   ) => {
     fields.forEach((field) => {
       const elements = Array.from(
@@ -379,13 +437,10 @@ const MonteCarloForm = ({
   };
 
   // Fill every form field from imported settings. Used both when the row
-  // counts already match and after new rows render.
+  // counts already match and after new rows render. The retirement setting
+  // and the date pickers are React state, set in applySettings.
   const fillForm = (form: HTMLFormElement, settings: MonteCarloSettings) => {
-    setRepeatedGroup(form, 'jobs', JOB_FIELD_NAMES,
-      settings.jobs.map((job) => ({
-        ...job,
-        atRetirement: parseAtRetirement(job.atRetirement),
-      })));
+    setRepeatedGroup(form, 'jobs', JOB_FIELD_NAMES, settings.jobs);
 
     setRepeatedGroup(form, 'life_events', LIFE_EVENT_FIELDS, settings.life_events);
 
@@ -400,7 +455,8 @@ const MonteCarloForm = ({
     setFieldValue(form, 'startingBalance', settings.startingBalance);
     setFieldValue(form, 'monthlyExpenses', settings.monthlyExpenses);
     setFieldValue(form, 'endYear', settings.endYear);
-    setFieldValue(form, 'retirement[date]', settings.retirement?.date ?? '');
+    setFieldValue(form, 'retirement[date]', settings.retirement.date);
+    setFieldValue(form, 'retirement[noLaterThan]', settings.retirement.noLaterThan);
     setFieldValue(
       form,
       'inflation[averageAnnualReturnPercentage]',
@@ -435,12 +491,14 @@ const MonteCarloForm = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runRequests]);
 
-  const applySettings = (imported: MonteCarloSettings, { run = false } = {}) => {
+  const applySettings = (imported: SavedSettings, { run = false } = {}) => {
     const settings = migrateSettings(imported);
-    setRetirementMode(parseRetirementMode(settings.retirement?.mode));
-    setConfidence(parseConfidence(settings.retirement?.confidence));
-    setHasRetirementDate(Boolean(settings.retirement?.date));
-    setLifeEventsAtRetirement(settings.life_events.map((event) => Boolean(event.atRetirement)));
+    setRetirementMode(parseRetirementMode(settings.retirement.mode));
+    setConfidence(parseConfidence(settings.retirement.confidence));
+    setRetirementDate(settings.retirement.date);
+    setHasNoLaterThan(Boolean(settings.retirement.noLaterThan));
+    setIncomeEnds(settings.jobs.map((job) => pickerFromIncomeEnd(job.end)));
+    setLifeEventDates(settings.life_events.map((event) => pickerFromLifeEventDate(event.on)));
     const targetJobs = Math.max(settings.jobs.length, 1);
     const targetLifeEvents = Math.max(settings.life_events.length, 1);
     const targetAssetClasses = Math.max(settings.asset_classes.length, 1);
@@ -729,16 +787,30 @@ const MonteCarloForm = ({
             </Col>
             <Col xs={12} className="mt-3">
               <Form.Group>
-                <Form.Label as="legend" className="fs-6 mb-1">When do you retire?</Form.Label>
-                <Form.Check
-                  type="radio"
-                  id="retirement_mode_ready"
-                  name="retirement[mode]"
-                  value="ready"
-                  label="As soon as I'm ready"
-                  checked={retirementMode === 'ready'}
-                  onChange={() => setRetirementMode('ready')}
-                />
+                <Form.Label as="legend" className="fs-6 mb-1">Retirement</Form.Label>
+                <Row className="align-items-center g-2">
+                  <Col xs="auto">
+                    <Form.Check
+                      type="radio"
+                      id="retirement_mode_ready"
+                      name="retirement[mode]"
+                      value="ready"
+                      aria-label="When I'm ready"
+                      label="When I'm ready, with a"
+                      checked={retirementMode === 'ready'}
+                      onChange={() => setRetirementMode('ready')}
+                    />
+                  </Col>
+                  <Col xs="auto">
+                    <InputGroup size="sm" style={{ width: '7rem' }}>
+                      <SuccessRateField confidence={confidence} setConfidence={setConfidence} />
+                      <InputGroup.Text>%</InputGroup.Text>
+                    </InputGroup>
+                    {/* What's submitted and exported: always a valid rate. */}
+                    <input type="hidden" name="retirement[confidence]" value={confidence} />
+                  </Col>
+                  <Col xs="auto">chance the money lasts</Col>
+                </Row>
                 <Row className="align-items-center g-2">
                   <Col xs="auto">
                     <Form.Check
@@ -759,36 +831,62 @@ const MonteCarloForm = ({
                       size="sm"
                       disabled={retirementMode !== 'date'}
                       isInvalid={missingRetirementDate}
-                      onChange={(event) => setHasRetirementDate(event.target.value !== '')}
+                      onChange={(event) => setRetirementDate(event.target.value)}
                     />
                   </Col>
                 </Row>
                 {missingRetirementDate && (
                   <div className="text-danger small">
-                    Pick a retirement date, or choose "As soon as I'm ready".
+                    Pick a retirement date, or choose "When I'm ready".
                   </div>
                 )}
+                {retiresBeforePlanStarts && (
+                  <div className="text-muted small">
+                    This date is before the plan starts, so you're already
+                    retired. Did you mean "Already retired"?
+                  </div>
+                )}
+                <Form.Check
+                  type="radio"
+                  id="retirement_mode_retired"
+                  name="retirement[mode]"
+                  value="retired"
+                  label="Already retired"
+                  checked={retirementMode === 'retired'}
+                  onChange={() => setRetirementMode('retired')}
+                />
+                <Row className="align-items-center g-2 mt-1">
+                  <Col xs="auto">
+                    <Form.Check
+                      type="checkbox"
+                      id="retirement_no_later_than"
+                      label="No later than"
+                      checked={hasNoLaterThan}
+                      disabled={retirementMode !== 'ready'}
+                      onChange={(event) => setHasNoLaterThan(event.target.checked)}
+                    />
+                  </Col>
+                  <Col xs="auto">
+                    {/* Disabled, so not submitted, unless it applies. */}
+                    <Form.Control
+                      type="date"
+                      name="retirement[noLaterThan]"
+                      aria-label="No later than date"
+                      size="sm"
+                      disabled={retirementMode !== 'ready' || !hasNoLaterThan}
+                    />
+                  </Col>
+                </Row>
                 <Form.Text className="text-muted">
-                  Retiring when ready, each simulated future keeps working
-                  until its savings reach the ready line, then retires. Work
-                  income stops when you retire; other income (like Social
-                  Security) keeps its own dates.
-                </Form.Text>
-              </Form.Group>
-            </Col>
-            <Col xs={12} sm={6} md={4} className="mt-3">
-              <Form.Group controlId="retirement_confidence">
-                <Form.Label>Desired success rate</Form.Label>
-                <InputGroup>
-                  <SuccessRateField confidence={confidence} setConfidence={setConfidence} />
-                  <InputGroup.Text>%</InputGroup.Text>
-                </InputGroup>
-                {/* What's submitted and exported: always a valid rate. */}
-                <input type="hidden" name="retirement[confidence]" value={confidence} />
-                <Form.Text className="text-muted">
-                  The chance of never running out you want before you
-                  retire. You're ready once your savings give at least this.
-                  You can also adjust it with the slider in the results.
+                  When you're ready, each simulated future keeps working
+                  until its savings reach the ready line, then retires: the
+                  success rate is the chance of never running out you want
+                  before you retire (you can also adjust it with the slider
+                  in the results). "No later than" retires futures that
+                  aren't ready by then anyway, like mandatory retirement.
+                  Income that ends at Retirement stops when you retire. If
+                  you're already retired, it doesn't pay, and life events at
+                  Retirement already happened.
                 </Form.Text>
               </Form.Group>
             </Col>
@@ -860,31 +958,23 @@ const MonteCarloForm = ({
                       </Form.Text>
                     </Form.Group>
                   </Col>
-                  <Col xs={12} sm={6} md={3} lg={2} className="flex-grow-1">
-                    <Form.Group>
-                      <Form.Label>End Date</Form.Label>
-                      <InputGroup>
-                        <Form.Control type="date" name="jobs[][endDate]" />
-                      </InputGroup>
-                      <Form.Text className="text-muted">
-                        (for work income, only if it ends before you retire,
-                        like a job change; income is prorated, so this is the
-                        first day without it)
-                      </Form.Text>
-                    </Form.Group>
-                  </Col>
-                  <Col xs={12} sm={6} md={3} lg={2} className="flex-grow-1">
-                    <Form.Group>
-                      <Form.Label>Type of income</Form.Label>
-                      <Form.Select name="jobs[][atRetirement]" defaultValue="stops">
-                        <option value="stops">Work income</option>
-                        <option value="unaffected">Other income</option>
-                      </Form.Select>
-                      <Form.Text className="text-muted">
-                        Work income stops when you retire. Other income (Social
-                        Security, pensions, rent) follows its own dates.
-                      </Form.Text>
-                    </Form.Group>
+                  <Col xs={12} sm={6} md={3} lg={3} className="flex-grow-1">
+                    <MilestoneDatePicker
+                      id={`income_end_${index}`}
+                      label="Ends"
+                      names={{ kind: 'jobs[][endKind]', date: 'jobs[][endDate]', sooner: 'jobs[][endsSooner]' }}
+                      index={index}
+                      kinds={['retirement', 'date', 'never']}
+                      value={incomeEnds[index] ?? DEFAULT_INCOME_END}
+                      onChange={(value) => setRow(setIncomeEnds, index, value)}
+                    />
+                    <Form.Text className="text-muted">
+                      Retirement: stops when you retire, or on a date if
+                      that's sooner (like a job change). A date: stops then,
+                      even after you retire (part-time work, rent). Doesn't
+                      end: pays to the ending year (Social Security, a
+                      pension). An end date is the first day without it.
+                    </Form.Text>
                   </Col>
                 </Row>
               )}
@@ -906,45 +996,23 @@ const MonteCarloForm = ({
                         type="name"
                         placeholder="Name"
                         name="life_events[][name]"
+                        autoFocus
                       />
                     </Form.Group>
                   </Col>
                   <Col xs={12} sm={6} lg={2} className="flex-grow-1">
-                    <Form.Group>
-                      <Form.Label>Date</Form.Label>
-                      <InputGroup>
-                        <Form.Control
-                          type="date"
-                          name="life_events[][date]"
-                          readOnly={Boolean(lifeEventsAtRetirement[index])}
-                          className={lifeEventsAtRetirement[index] ? 'bg-body-secondary' : undefined}
-                          autoFocus
-                        />
-                      </InputGroup>
-                      <Form.Check
-                        type="switch"
-                        id={`life_event_at_retirement_${index}`}
-                        name="life_events[][atRetirement]"
-                        // Submits the row index, like the jobs' inflation
-                        // switches, so each switch stays with its own row.
-                        value={String(index)}
-                        label="At retirement"
-                        checked={Boolean(lifeEventsAtRetirement[index])}
-                        onChange={(event) => {
-                          const checked = event.target.checked;
-                          setLifeEventsAtRetirement((previous) => {
-                            const next = [...previous];
-                            next[index] = checked;
-                            return next;
-                          });
-                        }}
-                      />
-                      {lifeEventsAtRetirement[index] && (
-                        <Form.Text className="text-muted">
-                          Happens on the retirement date instead
-                        </Form.Text>
-                      )}
-                    </Form.Group>
+                    <MilestoneDatePicker
+                      id={`life_event_date_${index}`}
+                      label="Date"
+                      names={{ kind: 'life_events[][onKind]', date: 'life_events[][date]' }}
+                      index={index}
+                      kinds={['retirement', 'date']}
+                      value={lifeEventDates[index] ?? DEFAULT_LIFE_EVENT_DATE}
+                      onChange={(value) => setRow(setLifeEventDates, index, value)}
+                    />
+                    {(lifeEventDates[index] ?? DEFAULT_LIFE_EVENT_DATE).kind === 'retirement' && (
+                      <Form.Text className="text-muted">Happens when you retire</Form.Text>
+                    )}
                   </Col>
                   <Col xs={12} lg={4} className="flex-grow-1">
                     <Form.Group>

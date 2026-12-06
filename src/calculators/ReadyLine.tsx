@@ -72,6 +72,11 @@ export type ReadyLineData = {
   workEnd?: Date;
   /** The fixed retirement date, for plans that retire on one. */
   plannedRetirement?: Date;
+  /**
+   * The plan's "No later than" date, if it has one. The jobs already end by
+   * it, so workEnd is on it when it's what forces futures to retire.
+   */
+  noLaterThan?: Date;
 };
 
 type ReadyLineInputs = {
@@ -87,6 +92,8 @@ type ReadyLineInputs = {
   averageMarkets: Markets;
   /** The fixed retirement date, for plans that retire on one. */
   plannedRetirement?: Date;
+  /** The plan's "No later than" date (see ReadyLineData). */
+  noLaterThan?: Date;
   /** Number of random sequences used to find the required balances. */
   sequences?: number;
 };
@@ -122,7 +129,7 @@ export const requiredBalancesByYear = ({
   endYear,
   startYear = new Date().getFullYear() + 1,
   sequences = 5000,
-}: Omit<ReadyLineInputs, 'startingBalance' | 'markets' | 'averageMarkets' | 'plannedRetirement'>): Float64Array[] => {
+}: Omit<ReadyLineInputs, 'startingBalance' | 'markets' | 'averageMarkets' | 'plannedRetirement' | 'noLaterThan'>): Float64Array[] => {
   const numYears = endYear - startYear + 1;
   if (numYears < 2) return [];
 
@@ -232,6 +239,7 @@ export const computeReadyLine = (inputs: ReadyLineInputs): ReadyLineData | undef
     markets,
     averageMarkets,
     plannedRetirement,
+    noLaterThan,
   } = inputs;
 
   if (incomeThatStopsAtRetirement(jobs).length === 0) return undefined;
@@ -251,7 +259,22 @@ export const computeReadyLine = (inputs: ReadyLineInputs): ReadyLineData | undef
     }),
     workEnd: workIncomeEndDate(jobs),
     plannedRetirement,
+    noLaterThan,
   };
+};
+
+/**
+ * Why futures that aren't ready are forced to retire on workEnd: the plan's
+ * "No later than" date, or all work income ending on its own end dates.
+ * Undefined when nothing forces them.
+ */
+export type ForcedCause = 'noLaterThan' | 'workIncomeEnded';
+
+export const forcedCause = (
+  data: Pick<ReadyLineData, 'workEnd' | 'noLaterThan'>
+): ForcedCause | undefined => {
+  if (!data.workEnd) return undefined;
+  return data.noLaterThan?.getTime() === data.workEnd.getTime() ? 'noLaterThan' : 'workIncomeEnded';
 };
 
 /**

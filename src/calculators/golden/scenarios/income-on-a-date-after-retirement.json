@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "startingBalance": "500000",
+  "monthlyExpenses": "-6000",
+  "endYear": "2090",
+  "retirement": {
+    "mode": "date",
+    "confidence": "90",
+    "date": "2040-01-01",
+    "noLaterThan": ""
+  },
+  "jobs": [
+    {
+      "name": "Salary",
+      "postTaxAnnualIncome": "110000",
+      "adjustForInflation": true,
+      "startDate": "",
+      "end": {
+        "kind": "retirement",
+        "date": ""
+      }
+    },
+    {
+      "name": "Part-time consulting",
+      "postTaxAnnualIncome": "40000",
+      "adjustForInflation": true,
+      "startDate": "2040-01-01",
+      "end": {
+        "kind": "date",
+        "date": "2046-01-01"
+      }
+    }
+  ],
+  "life_events": [],
+  "inflation": {
+    "averageAnnualReturnPercentage": "2.9",
+    "standardDeviationPercentage": "1.1343"
+  },
+  "asset_classes": [
+    {
+      "name": "S&P 500",
+      "allocationPercentage": "70",
+      "averageAnnualReturnPercentage": "9.9",
+      "standardDeviationPercentage": "19.7028"
+    },
+    {
+      "name": "US 10-yr Treasury Bonds",
+      "allocationPercentage": "30",
+      "averageAnnualReturnPercentage": "4.66",
+      "standardDeviationPercentage": "7.7"
+    }
+  ]
+}

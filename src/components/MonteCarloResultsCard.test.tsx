@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import MonteCarloForm from './MonteCarloForm';
 import MonteCarloResultsCard, { successPercent } from './MonteCarloResultsCard';
 import { AssetClass, Inflation, Job } from '../calculators/PlanInputs';
-import { MonteCarloResponse, RetirementMode, simulatePlan } from '../calculators/MonteCarlo';
+import { MonteCarloResponse, SimulationMode, simulatePlan } from '../calculators/MonteCarlo';
 
 // Recharts' ResponsiveContainer needs ResizeObserver, which jsdom lacks.
 class ResizeObserverStub {
@@ -14,7 +14,7 @@ class ResizeObserverStub {
 (global as any).ResizeObserver = ResizeObserverStub;
 
 const startYear = new Date().getFullYear() + 1;
-const plan = (mode: RetirementMode, endDate = '') => ({
+const plan = (mode: SimulationMode, endDate = '') => ({
   startingBalance: 200000,
   monthlyExpenses: -3000,
   jobs: [
@@ -59,7 +59,7 @@ const CardWithSuccessRate = ({ data }: { data: MonteCarloResponse }) => {
   );
 };
 
-const renderCard = (mode: RetirementMode, endDate?: string) =>
+const renderCard = (mode: SimulationMode, endDate?: string) =>
   render(<CardWithSuccessRate data={simulatePlan(plan(mode, endDate))} />);
 
 describe('MonteCarloResultsCard', () => {
@@ -129,6 +129,17 @@ describe('MonteCarloResultsCard', () => {
     fireEvent.click(screen.getByLabelText('Adjust for inflation?'));
 
     expect(screen.getByText('(Turn this on to see the ready line)')).toBeInTheDocument();
+  });
+
+  test('futures forced out by "No later than" say so, not that work income ended', () => {
+    // As parsePlanInputs submits it: the job ends by the "No later than"
+    // date, which is kept so the results can name it.
+    const noLaterThan = `${startYear + 3}-01-01`;
+    const data = simulatePlan({ ...plan('ready', noLaterThan), noLaterThan: new Date(noLaterThan) });
+    render(<CardWithSuccessRate data={data} />);
+
+    expect(screen.getAllByText(/your "No later than" date in/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/when your work income ends/)).not.toBeInTheDocument();
   });
 });
 

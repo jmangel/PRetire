@@ -139,6 +139,8 @@
     "endYear": 2090,
     "workEnd": null,
     "plannedRetirement": null,
+    "noLaterThan": null,
+    "forcedCause": null,
     "byConfidence": {
       "50": {
         "line": {

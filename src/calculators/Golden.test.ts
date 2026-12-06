@@ -1,8 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import { JOB_FIELD_NAMES, MonteCarloResponse, RESULTS_VERSION, parsePlanInputs, simulatePlan } from './MonteCarlo';
-import { MonteCarloSettings, migrateSettings } from './Settings';
-import { readyLineAt, readyOutcomes, summarizeReadyYears } from './ReadyLine';
+import { MonteCarloResponse, RESULTS_VERSION, parsePlanInputs, simulatePlan } from './MonteCarlo';
+import { SavedSettings, migrateSettings } from './Settings';
+import { formDataFor } from './golden/formDataFor';
+import { forcedCause, readyLineAt, readyOutcomes, summarizeReadyYears } from './ReadyLine';
 import { MonteCarloResult } from './PlanInputs';
 import { fnv1a64 } from '../resultSummary';
 
@@ -12,8 +13,9 @@ import { fnv1a64 } from '../resultSummary';
  * built around small hand-checked cases, can miss.
  *
  * Each file in golden/scenarios is a settings file as the form exports it
- * (older ones as earlier versions exported them). It's migrated, read the
- * way the form submits it, and simulated with seeded random numbers on a
+ * (older ones as earlier versions exported them, which also tests their
+ * migration). It's migrated, read the way the form submits it (see
+ * golden/formDataFor), and simulated with seeded random numbers on a
  * fixed date, so results are the same on every run. golden/expected holds the
  * results.
  *
@@ -61,48 +63,6 @@ const seededRandom = (seed: number) => {
   };
 };
 
-/**
- * The form data the form submits for these settings. Switches submit their
- * row index, and the retirement date is disabled (so left out) unless the
- * plan retires on a date. See MonteCarloForm.
- */
-const formDataFor = (settings: MonteCarloSettings) => {
-  const formData = new FormData();
-  formData.append('startingBalance', settings.startingBalance);
-  formData.append('monthlyExpenses', settings.monthlyExpenses);
-  formData.append('endYear', settings.endYear);
-  const retirement = settings.retirement!;
-  formData.append('retirement[mode]', retirement.mode);
-  if (retirement.mode === 'date') formData.append('retirement[date]', retirement.date);
-  formData.append('retirement[confidence]', retirement.confidence);
-
-  settings.jobs.forEach((job, index) => {
-    JOB_FIELD_NAMES.forEach((field) => {
-      if (field === 'adjustForInflation') {
-        if (job.adjustForInflation) formData.append('jobs[][adjustForInflation]', String(index));
-      } else {
-        formData.append(`jobs[][${field}]`, String(job[field] ?? ''));
-      }
-    });
-  });
-  settings.life_events.forEach((event, index) => {
-    formData.append('life_events[][name]', event.name);
-    formData.append('life_events[][date]', event.date);
-    if (event.atRetirement) formData.append('life_events[][atRetirement]', String(index));
-    formData.append('life_events[][balanceChange]', event.balanceChange);
-    formData.append('life_events[][monthlyExpensesChange]', event.monthlyExpensesChange);
-  });
-  formData.append('inflation[averageAnnualReturnPercentage]', settings.inflation.averageAnnualReturnPercentage);
-  formData.append('inflation[standardDeviationPercentage]', settings.inflation.standardDeviationPercentage);
-  settings.asset_classes.forEach((assetClass) => {
-    formData.append('asset_classes[][name]', assetClass.name);
-    formData.append('asset_classes[][allocationPercentage]', assetClass.allocationPercentage);
-    formData.append('asset_classes[][averageAnnualReturnPercentage]', assetClass.averageAnnualReturnPercentage);
-    formData.append('asset_classes[][standardDeviationPercentage]', assetClass.standardDeviationPercentage);
-  });
-  return formData;
-};
-
 const cents = (value: number) => Math.round(value * 100) / 100;
 
 /** Every few years from the first, and always the last. */
@@ -148,6 +108,8 @@ const summarize = (response: MonteCarloResponse) => {
           endYear: readyLine.endYear,
           workEnd: readyLine.workEnd?.toISOString() ?? null,
           plannedRetirement: readyLine.plannedRetirement?.toISOString() ?? null,
+          noLaterThan: readyLine.noLaterThan?.toISOString() ?? null,
+          forcedCause: forcedCause(readyLine) ?? null,
           byConfidence: Object.fromEntries(
             Array.from(new Set([...CONFIDENCES, response.confidence]))
               .sort((a, b) => a - b)
@@ -215,6 +177,14 @@ const scenarioNames = fs
   .map((file) => file.replace(/\.json$/, ''))
   .sort();
 
+const readScenario = (name: string): SavedSettings =>
+  JSON.parse(fs.readFileSync(path.join(SCENARIOS_DIR, `${name}.json`), 'utf8'));
+
+const runScenario = (settings: SavedSettings) => {
+  const plan = parsePlanInputs(formDataFor(migrateSettings(settings)));
+  return simulatePlan({ ...plan, futures: FUTURES, sequences: SEQUENCES });
+};
+
 describe('golden plans', () => {
   const realRandom = Math.random;
 
@@ -247,11 +217,7 @@ describe('golden plans', () => {
   });
 
   test.each(scenarioNames)('%s', (name) => {
-    const settings: MonteCarloSettings = JSON.parse(
-      fs.readFileSync(path.join(SCENARIOS_DIR, `${name}.json`), 'utf8')
-    );
-    const plan = parsePlanInputs(formDataFor(migrateSettings(settings)));
-    const actual = summarize(simulatePlan({ ...plan, futures: FUTURES, sequences: SEQUENCES }));
+    const actual = summarize(runScenario(readScenario(name)));
     const expectedPath = path.join(EXPECTED_DIR, `${name}.json`);
 
     if (UPDATE) {
@@ -278,6 +244,23 @@ describe('golden plans', () => {
     }
     const expected = JSON.parse(fs.readFileSync(expectedPath, 'utf8'));
     expect(differences(JSON.parse(JSON.stringify(actual)), expected)).toEqual([]);
+  });
+
+  // Life events at Retirement happened before a plan that's already retired
+  // starts, so they must not change its results. (A retirement date on the
+  // first day of the plan would make them happen in its first year.)
+  test('already retired: life events at Retirement do not happen', () => {
+    const settings = migrateSettings(readScenario('already-retired-life-event-at-retirement'));
+    const atRetirement = settings.life_events.filter((event) => event.on.kind === 'retirement');
+    expect(atRetirement.some((event) => Number(event.balanceChange) !== 0)).toBe(true);
+
+    const withEvents = summarize(runScenario(settings));
+    Math.random = seededRandom(SEED);
+    const withoutEvents = summarize(runScenario({
+      ...settings,
+      life_events: settings.life_events.filter((event) => event.on.kind !== 'retirement'),
+    }));
+    expect(withEvents).toEqual(withoutEvents);
   });
 
   // Runs after the plans, so an update has already written their results.

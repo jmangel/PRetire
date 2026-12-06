@@ -7,7 +7,7 @@ import MonteCarloResultsCard, { SLIDER_SETTLE_MS } from './MonteCarloResultsCard
 import { ReadyLineSeries } from './MonteCarloGraph';
 import { AssetClass, Inflation, Job, MonteCarloResult } from '../calculators/PlanInputs';
 import { readyLineAt } from '../calculators/ReadyLine';
-import { MonteCarloResponse, RetirementMode, simulatePlan } from '../calculators/MonteCarlo';
+import { MonteCarloResponse, SimulationMode, simulatePlan } from '../calculators/MonteCarlo';
 
 // The real chart, wrapped so tests can read the ready line it was given. Its
 // "Ready line (N%)" label only reaches the page in the hover tooltip. (A
@@ -44,7 +44,7 @@ class ResizeObserverStub {
 (global as any).ResizeObserver = ResizeObserverStub;
 
 const startYear = new Date().getFullYear() + 1;
-const response = (mode: RetirementMode = 'date') =>
+const response = (mode: SimulationMode = 'date') =>
   simulatePlan({
     startingBalance: 200000,
     monthlyExpenses: -3000,
@@ -90,7 +90,7 @@ const CardWithSuccessRate = ({ data }: { data: MonteCarloResponse }) => {
   );
 };
 
-const renderCard = (mode: RetirementMode = 'date') => {
+const renderCard = (mode: SimulationMode = 'date') => {
   const data = response(mode);
   return { data, ...render(<CardWithSuccessRate data={data} />) };
 };

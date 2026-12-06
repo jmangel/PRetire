@@ -3,6 +3,7 @@ import { simulateOne } from './simulateOne';
 import {
   ReadyLineData,
   computeReadyLine,
+  forcedCause,
   readyFutures,
   readyLineAt,
   readyOutcomes,
@@ -312,6 +313,24 @@ describe('computeReadyLine', () => {
     const data = computeReadyLine({ ...base, jobs: [job('95000', { endDate: '2045-07-01' })] })!;
     expect(data.workEnd).toEqual(new Date('2045-07-01'));
     expect(data.plannedRetirement).toBeUndefined();
+  });
+});
+
+describe('forcedCause', () => {
+  const date = (text: string) => new Date(text);
+
+  test('is "No later than" when work income runs out on that date', () => {
+    expect(forcedCause({ workEnd: date('2045-03-01'), noLaterThan: date('2045-03-01') })).toBe('noLaterThan');
+  });
+
+  test('is work income ending when it runs out earlier, or there is no "No later than"', () => {
+    expect(forcedCause({ workEnd: date('2042-07-01'), noLaterThan: date('2045-03-01') })).toBe('workIncomeEnded');
+    expect(forcedCause({ workEnd: date('2042-07-01') })).toBe('workIncomeEnded');
+  });
+
+  test('is undefined when nothing forces futures to retire', () => {
+    expect(forcedCause({ noLaterThan: date('2045-03-01') })).toBeUndefined();
+    expect(forcedCause({})).toBeUndefined();
   });
 });
 

@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import MonteCarloForm, { axisDollarFormatter, compactDollarFormatter } from './MonteCarloForm';
 import { JOB_FIELD_NAMES, parseJobs } from '../calculators/MonteCarlo';
+import { STORAGE_KEY } from '../savedScenarios';
 import { settingsFingerprint } from '../resultSummary';
 
 // The page wraps the form in <fetcher.Form id="monte-carlo-form">; a plain
@@ -49,6 +50,8 @@ const captureExport = () => {
     });
 };
 
+const ends = () => screen.getAllByLabelText('Ends') as HTMLSelectElement[];
+
 const importSettings = (form: HTMLFormElement, settings: object) => {
   const input = form.querySelector('input[type="file"]') as HTMLInputElement;
   const file = new File([JSON.stringify(settings)], 'scenario.json', { type: 'application/json' });
@@ -89,7 +92,8 @@ describe('MonteCarloForm settings export and import', () => {
   // no input would be saved as "" and never restored.
   test('every job field has an input in the form', () => {
     const { all } = renderForm();
-    const missing = JOB_FIELD_NAMES.filter((field) => all(field).length === 0);
+    // The end comes from the Ends picker, with these fields.
+    const missing = [...JOB_FIELD_NAMES, 'endKind', 'endDate'].filter((field) => all(field).length === 0);
     expect(missing).toEqual([]);
   });
 
@@ -105,6 +109,42 @@ describe('MonteCarloForm settings export and import', () => {
     importSettings(form, settings);
     await waitFor(() => expect(all('postTaxAnnualIncome')[0].value).toBe('42000'));
     expect(screen.queryByText(/Unable to import settings/)).toBeNull();
+  });
+
+  test('a settings file of a version this app does not know is refused and changes nothing', async () => {
+    const readExport = captureExport();
+    const { form, all } = renderForm();
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+    fireEvent.change(all('postTaxAnnualIncome')[0], { target: { value: '55555' } });
+
+    importSettings(form, { ...settings, version: 3, jobs: [{ ...settings.jobs[0], postTaxAnnualIncome: '42000' }] });
+    await screen.findByText(/Unable to import settings/);
+    expect(all('postTaxAnnualIncome')[0].value).toBe('55555');
+  });
+
+
+  test('a backup keeps out scenarios of a version this app does not know, or without retirement', async () => {
+    const readExport = captureExport();
+    const { form } = renderForm();
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+    const scenario = (id: string, scenarioSettings: object) => ({
+      id, name: id, savedAt: '2026-12-01T00:00:00.000Z', tags: { dimensions: {}, labels: [] }, settings: scenarioSettings,
+    });
+
+    importSettings(form, {
+      pretireScenariosBackup: 1,
+      scenarios: [
+        scenario('Current', settings),
+        scenario('Newer app', { ...settings, version: 3 }),
+        // Version 2 is read as it is, so it must have retirement.
+        scenario('No retirement', { ...settings, retirement: undefined }),
+      ],
+    });
+    await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).not.toBeNull());
+    const stored = JSON.parse(window.localStorage.getItem(STORAGE_KEY) as string);
+    expect(stored.scenarios.map((saved: { name: string }) => saved.name)).toEqual(['Current']);
   });
 
   test('inflation switches export as true/false and import back to their own jobs', async () => {
@@ -127,36 +167,52 @@ describe('MonteCarloForm settings export and import', () => {
     );
   });
 
-  test('"At retirement" survives exporting and importing', async () => {
+  test('when each income ends survives exporting and importing', async () => {
     const readExport = captureExport();
     const { form, all } = renderForm();
-    fireEvent.change(all('atRetirement')[0], { target: { value: 'unaffected' } });
+    fireEvent.click(screen.getByText('Add an income source'));
+    fireEvent.click(screen.getByText('Add an income source'));
+    await waitFor(() => expect(ends()).toHaveLength(3));
+    fireEvent.click(screen.getAllByLabelText('Or on a date if sooner')[0]);
+    fireEvent.change(screen.getAllByLabelText('Ends: earlier date')[0], { target: { value: '2040-06-01' } });
+    fireEvent.change(ends()[1], { target: { value: 'date' } });
+    fireEvent.change(screen.getByLabelText('Ends: date'), { target: { value: '2035-01-01' } });
+    fireEvent.change(ends()[2], { target: { value: 'never' } });
 
     fireEvent.click(screen.getByText('Export settings'));
     const settings = await readExport();
-    expect(settings.jobs[0].atRetirement).toBe('unaffected');
+    expect(settings.version).toBe(2);
+    expect(settings.jobs.map((job: any) => job.end)).toEqual([
+      { kind: 'retirement', date: '2040-06-01' },
+      { kind: 'date', date: '2035-01-01' },
+      { kind: 'never' },
+    ]);
 
-    fireEvent.change(all('atRetirement')[0], { target: { value: 'stops' } });
+    ends().forEach((select) => fireEvent.change(select, { target: { value: 'retirement' } }));
     importSettings(form, settings);
-    await waitFor(() => expect(all('atRetirement')[0].value).toBe('unaffected'));
+    await waitFor(() => expect(ends().map((select) => select.value)).toEqual(['retirement', 'date', 'never']));
+    expect(new FormData(form).getAll('jobs[][endsSooner]')).toEqual(['0']);
+    expect(all('endDate').map((input) => input.value)).toEqual(['2040-06-01', '2035-01-01', '']);
   });
 
-  test('a settings file from before "At retirement" existed keeps running income on its own dates', async () => {
+  test('a settings file from before income had a type keeps running income on its own dates', async () => {
     const readExport = captureExport();
-    const { form, all } = renderForm();
+    const { form } = renderForm();
     fireEvent.click(screen.getByText('Export settings'));
     const settings = await readExport();
+    delete settings.version;
     delete settings.retirement;
-    const { atRetirement, ...oldJob } = settings.jobs[0];
+    const { end, ...oldJob } = settings.jobs[0];
     settings.jobs = [
       { ...oldJob, postTaxAnnualIncome: '90000', endDate: '2042-07-01' },
       { ...oldJob, postTaxAnnualIncome: '26000', startDate: '2058-01-01', endDate: '' }, // Social Security
     ];
+    settings.life_events = [];
 
     importSettings(form, settings);
-    await waitFor(() => expect(all('atRetirement')).toHaveLength(2));
+    await waitFor(() => expect(ends()).toHaveLength(2));
     // The job retires on its old end date; Social Security keeps paying.
-    expect(all('atRetirement').map((select) => select.value)).toEqual(['stops', 'unaffected']);
+    expect(ends().map((select) => select.value)).toEqual(['retirement', 'never']);
     expect(screen.getByLabelText('On a date:')).toBeChecked();
     expect(screen.getByLabelText('Retirement date')).toHaveValue('2042-07-01');
   });
@@ -167,16 +223,17 @@ describe('MonteCarloForm settings export and import', () => {
     fireEvent.click(screen.getByText('Export settings'));
     const settings = await readExport();
     settings.jobs = [
-      { ...settings.jobs[0], postTaxAnnualIncome: '60000', endDate: '2040-07-01' },
-      { ...settings.jobs[0], postTaxAnnualIncome: '20000', atRetirement: 'unaffected' },
+      { ...settings.jobs[0], postTaxAnnualIncome: '60000', end: { kind: 'retirement', date: '2040-07-01' } },
+      { ...settings.jobs[0], postTaxAnnualIncome: '20000', end: { kind: 'never' } },
     ];
 
     importSettings(form, settings);
     await waitFor(() => expect(all('postTaxAnnualIncome')).toHaveLength(2));
     expect(all('postTaxAnnualIncome').map((input) => input.value)).toEqual(['60000', '20000']);
     expect(all('endDate')[0].value).toBe('2040-07-01');
-    expect(all('atRetirement').map((select) => select.value)).toEqual(['stops', 'unaffected']);
+    expect(ends().map((select) => select.value)).toEqual(['retirement', 'never']);
   });
+
 });
 
 describe('MonteCarloForm retirement settings', () => {
@@ -208,9 +265,9 @@ describe('MonteCarloForm retirement settings', () => {
 
     fireEvent.click(screen.getByText('Export settings'));
     const settings = await readExport();
-    expect(settings.retirement).toEqual({ mode: 'date', confidence: '80', date: '2041-03-01' });
+    expect(settings.retirement).toEqual({ mode: 'date', confidence: '80', date: '2041-03-01', noLaterThan: '' });
 
-    fireEvent.click(screen.getByLabelText("As soon as I'm ready"));
+    fireEvent.click(screen.getByLabelText("When I'm ready"));
     fireEvent.change(screen.getByLabelText('Desired success rate'), { target: { value: '95' } });
     importSettings(form, settings);
     await waitFor(() => expect(screen.getByLabelText('On a date:')).toBeChecked());
@@ -218,22 +275,41 @@ describe('MonteCarloForm retirement settings', () => {
     expect(screen.getByLabelText('Retirement date')).toHaveValue('2041-03-01');
   });
 
+  test('"Already retired" survives exporting and importing', async () => {
+    const readExport = captureExport();
+    const { form } = renderForm();
+    fireEvent.click(screen.getByLabelText('Already retired'));
+
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+    expect(settings.retirement.mode).toBe('retired');
+
+    fireEvent.click(screen.getByLabelText("When I'm ready"));
+    importSettings(form, settings);
+    await waitFor(() => expect(screen.getByLabelText('Already retired')).toBeChecked());
+    expect(new FormData(form).get('retirement[mode]')).toBe('retired');
+  });
+
   test('an older file retires on its last work income end date, which is then cleared', async () => {
     const readExport = captureExport();
     const { form, all } = renderForm();
     fireEvent.click(screen.getByText('Export settings'));
     const settings = await readExport();
+    delete settings.version;
     delete settings.retirement;
+    const { end, ...oldJob } = settings.jobs[0];
     settings.jobs = [
-      { ...settings.jobs[0], postTaxAnnualIncome: '60000', endDate: '2031-07-01' }, // job change
-      { ...settings.jobs[0], postTaxAnnualIncome: '80000', startDate: '2031-07-01', endDate: '2044-07-01' },
-      { ...settings.jobs[0], postTaxAnnualIncome: '20000', endDate: '2044-07-01', atRetirement: 'unaffected' },
+      { ...oldJob, postTaxAnnualIncome: '60000', endDate: '2031-07-01' }, // job change
+      { ...oldJob, postTaxAnnualIncome: '80000', startDate: '2031-07-01', endDate: '2044-07-01' },
+      { ...oldJob, postTaxAnnualIncome: '20000', endDate: '2044-07-01', atRetirement: 'unaffected' },
     ];
+    settings.life_events = [];
 
     importSettings(form, settings);
     await waitFor(() => expect(all('postTaxAnnualIncome')).toHaveLength(3));
     expect(screen.getByLabelText('On a date:')).toBeChecked();
     expect(screen.getByLabelText('Retirement date')).toHaveValue('2044-07-01');
+    expect(ends().map((select) => select.value)).toEqual(['retirement', 'retirement', 'date']);
     expect(all('endDate').map((input) => input.value)).toEqual(['2031-07-01', '', '2044-07-01']);
   });
 
@@ -243,35 +319,93 @@ describe('MonteCarloForm retirement settings', () => {
     fireEvent.click(screen.getByLabelText('On a date:'));
     fireEvent.click(screen.getByText('Export settings'));
     const settings = await readExport();
+    delete settings.version;
     delete settings.retirement;
-    settings.jobs = [{ ...settings.jobs[0], postTaxAnnualIncome: '60000', endDate: '' }];
+    const { end, ...oldJob } = settings.jobs[0];
+    settings.jobs = [{ ...oldJob, postTaxAnnualIncome: '60000', endDate: '', atRetirement: 'stops' }];
+    settings.life_events = [];
 
     importSettings(form, settings);
-    await waitFor(() => expect(screen.getByLabelText("As soon as I'm ready")).toBeChecked());
+    await waitFor(() => expect(screen.getByLabelText("When I'm ready")).toBeChecked());
   });
 
-  test('"At retirement" life events submit with their own row and survive export and import', async () => {
+  test('life events dated Retirement submit with their own row and survive export and import', async () => {
     const readExport = captureExport();
     const { form } = renderForm();
     fireEvent.click(screen.getByText('Add a life event'));
-    const switches = () => screen.getAllByLabelText('At retirement') as HTMLInputElement[];
-    await waitFor(() => expect(switches()).toHaveLength(2));
-    fireEvent.click(switches()[1]);
+    const pickers = () => screen.getAllByLabelText('Date') as HTMLSelectElement[];
+    await waitFor(() => expect(pickers()).toHaveLength(2));
+    // New life events are on a date.
+    expect(pickers().map((select) => select.value)).toEqual(['date', 'date']);
+    fireEvent.change(pickers()[1], { target: { value: 'retirement' } });
 
-    expect(new FormData(form).getAll('life_events[][atRetirement]')).toEqual(['1']);
-    const dates = form.querySelectorAll<HTMLInputElement>('[name="life_events[][date]"]');
-    expect(dates[1].readOnly).toBe(true);
-    // Read-only, not disabled, so every row still submits a date.
+    expect(new FormData(form).getAll('life_events[][onKind]')).toEqual(['date', 'retirement']);
+    // Every row still submits a date.
     expect(new FormData(form).getAll('life_events[][date]')).toHaveLength(2);
+    expect(screen.getByText('Happens when you retire')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Export settings'));
     const settings = await readExport();
-    expect(settings.life_events.map((event: any) => event.atRetirement)).toEqual([false, true]);
+    expect(settings.life_events.map((event: any) => event.on)).toEqual([
+      { kind: 'date', date: '' },
+      { kind: 'retirement' },
+    ]);
 
-    fireEvent.click(switches()[1]);
+    fireEvent.change(pickers()[1], { target: { value: 'date' } });
     importSettings(form, settings);
-    await waitFor(() => expect(switches().map((input) => input.checked)).toEqual([false, true]));
+    await waitFor(() => expect(pickers().map((select) => select.value)).toEqual(['date', 'retirement']));
   });
+
+  test('"Already retired" submits its mode, with no retirement date', () => {
+    const { form } = renderForm();
+    fireEvent.click(screen.getByLabelText('Already retired'));
+
+    const data = new FormData(form);
+    expect(data.get('retirement[mode]')).toBe('retired');
+    expect(data.has('retirement[date]')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Run Simulation' })).toBeEnabled();
+  });
+
+  test('a date before the plan starts suggests "Already retired"', () => {
+    renderForm();
+    fireEvent.click(screen.getByLabelText('On a date:'));
+    const lastYear = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText('Retirement date'), { target: { value: `${lastYear}-12-31` } });
+    expect(screen.getByText(/Did you mean "Already retired"\?/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Retirement date'), { target: { value: `${lastYear + 1}-01-01` } });
+    expect(screen.queryByText(/Did you mean "Already retired"\?/)).toBeNull();
+  });
+
+  test('"No later than" is submitted only when checked and retiring when ready, and survives export and import', async () => {
+    const readExport = captureExport();
+    const { form } = renderForm();
+    const box = () => screen.getByLabelText('No later than') as HTMLInputElement;
+    const date = () => screen.getByLabelText('No later than date') as HTMLInputElement;
+    expect(date()).toBeDisabled();
+
+    fireEvent.click(box());
+    fireEvent.change(date(), { target: { value: '2045-03-01' } });
+    expect(new FormData(form).get('retirement[noLaterThan]')).toBe('2045-03-01');
+
+    // Only for "When I'm ready".
+    fireEvent.click(screen.getByLabelText('On a date:'));
+    expect(box()).toBeDisabled();
+    expect(new FormData(form).has('retirement[noLaterThan]')).toBe(false);
+    fireEvent.click(screen.getByLabelText("When I'm ready"));
+
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+    expect(settings.retirement.noLaterThan).toBe('2045-03-01');
+
+    fireEvent.click(box());
+    expect(new FormData(form).has('retirement[noLaterThan]')).toBe(false);
+    importSettings(form, settings);
+    await waitFor(() => expect(box()).toBeChecked());
+    expect(date()).toHaveValue('2045-03-01');
+    expect(new FormData(form).get('retirement[noLaterThan]')).toBe('2045-03-01');
+  });
+
 });
 
 describe('MonteCarloForm fixed-date plans', () => {
@@ -381,7 +515,7 @@ describe('MonteCarloForm saved scenarios', () => {
     fireEvent.change(screen.getByLabelText('Retirement date'), { target: { value: '2041-03-01' } });
     fireEvent.change(screen.getByLabelText('Desired success rate'), { target: { value: '80' } });
     saveAs('Fixed date');
-    fireEvent.click(screen.getByLabelText("As soon as I'm ready"));
+    fireEvent.click(screen.getByLabelText("When I'm ready"));
     fireEvent.change(screen.getByLabelText('Desired success rate'), { target: { value: '95' } });
 
     let submitted: FormData | undefined;

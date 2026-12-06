@@ -1,14 +1,18 @@
 // A short summary of a scenario's last run, saved with the scenario so the
 // library (and later the compare grid) can show results without re-running.
 
-import { MonteCarloResponse, RESULTS_VERSION, RetirementMode, parseConfidence, simulationStartYear } from './calculators/MonteCarlo';
+import { MonteCarloResponse, RESULTS_VERSION, SimulationMode, parseConfidence, simulationStartYear } from './calculators/MonteCarlo';
 import { moneyLasts } from './calculators/PlanInputs';
 import { readyLineAt, readyOutcomes, summarizeReadyYears } from './calculators/ReadyLine';
-import { MonteCarloSettings, migrateSettings } from './calculators/Settings';
+import { SavedSettings, migrateSettings } from './calculators/Settings';
 
 export type ResultSummary = {
-  /** The scenario's retirement setting: when ready, or on a fixed date. */
-  mode: RetirementMode;
+  /**
+   * The scenario's retirement setting: when ready, or on a fixed date. A plan
+   * that's already retired is summarized as when ready with alreadyRetired,
+   * like a plan with no work income.
+   */
+  mode: SimulationMode;
   /** Share of futures (0 to 1) where the money lasts. */
   successRate: number;
   /**
@@ -17,9 +21,9 @@ export type ResultSummary = {
    */
   medianReadyYear?: number;
   /**
-   * When ready: true when there's no retirement year to find, because there's
-   * no work income or it has already ended. (With no years left to simulate,
-   * it's unset: never ready.)
+   * When ready: true when there's no retirement year to find, because the
+   * plan is set to "Already retired", or there's no work income or it has
+   * already ended. (With no years left to simulate, it's unset: never ready.)
    */
   alreadyRetired?: boolean;
   /** On a fixed date: that date's year. */
@@ -89,21 +93,21 @@ export const fnv1a64 = (text: string): string => {
  * format change are brought up to date first, so they match a new file with
  * the same plan.
  */
-export const settingsFingerprint = (settings: MonteCarloSettings, startYear = simulationStartYear()): string =>
+export const settingsFingerprint = (settings: SavedSettings, startYear = simulationStartYear()): string =>
   `${RESULTS_VERSION}:${startYear}:${fnv1a64(canonicalJson(migrateSettings(settings)))}`;
 
 /** Whether a summary still describes these settings, run by today's calculation in this year. */
-export const isSummaryCurrent = (summary: ResultSummary, settings: MonteCarloSettings, startYear = simulationStartYear()) =>
+export const isSummaryCurrent = (summary: ResultSummary, settings: SavedSettings, startYear = simulationStartYear()) =>
   summary.fingerprint === settingsFingerprint(settings, startYear);
 
 /**
  * Whether a run of `ran` gives the results `settings` would. Only the desired
  * success rate may differ: the page replays the same futures at any rate.
  */
-export const sameRun = (ran: MonteCarloSettings, settings: MonteCarloSettings) => {
-  const withoutRate = (s: MonteCarloSettings) => {
+export const sameRun = (ran: SavedSettings, settings: SavedSettings) => {
+  const withoutRate = (s: SavedSettings) => {
     const migrated = migrateSettings(s);
-    return migrated.retirement ? { ...migrated, retirement: { ...migrated.retirement, confidence: '' } } : migrated;
+    return { ...migrated, retirement: { ...migrated.retirement, confidence: '' } };
   };
   return canonicalJson(withoutRate(ran)) === canonicalJson(withoutRate(settings));
 };
@@ -112,11 +116,11 @@ export const sameRun = (ran: MonteCarloSettings, settings: MonteCarloSettings) =
  * The summary of a run for these settings, at their own desired success rate,
  * as the results card shows it.
  */
-export const summarizeRun = (response: MonteCarloResponse, settings: MonteCarloSettings): ResultSummary => {
+export const summarizeRun = (response: MonteCarloResponse, settings: SavedSettings): ResultSummary => {
   // The year the run started in, not now: a run can finish after New Year.
   const fingerprint = settingsFingerprint(settings, response.startYear);
   // Read as the run reads it.
-  const confidence = parseConfidence(migrateSettings(settings).retirement?.confidence);
+  const confidence = parseConfidence(migrateSettings(settings).retirement.confidence);
   if (response.mode === 'ready' && response.readyLine) {
     const ready = summarizeReadyYears(
       readyOutcomes(response.readyLine, readyLineAt(response.readyLine, confidence / 100))
@@ -131,6 +135,10 @@ export const summarizeRun = (response: MonteCarloResponse, settings: MonteCarloS
   }
   const successes = response.results.filter(moneyLasts).length;
   const successRate = response.results.length === 0 ? 0 : successes / response.results.length;
+  // Runs as a fixed date before the plan starts, but has no retirement year.
+  if (migrateSettings(settings).retirement.mode === 'retired') {
+    return { mode: 'ready', successRate, alreadyRetired: true, confidence, fingerprint };
+  }
   if (response.mode === 'ready') {
     // No ready line with years left to retire in means there's no work
     // income left. With none left (the end year is next year at the
@@ -138,7 +146,7 @@ export const summarizeRun = (response: MonteCarloResponse, settings: MonteCarloS
     const yearsLeft = response.endYear > response.startYear;
     return { mode: 'ready', successRate, ...(yearsLeft ? { alreadyRetired: true } : {}), confidence, fingerprint };
   }
-  const date = migrateSettings(settings).retirement?.date;
+  const date = migrateSettings(settings).retirement.date;
   const year = date ? new Date(date).getUTCFullYear() : NaN;
   return {
     mode: 'date',

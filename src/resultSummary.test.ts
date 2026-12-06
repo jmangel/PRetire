@@ -1,7 +1,7 @@
-import { RESULTS_VERSION, RetirementMode, simulatePlan } from './calculators/MonteCarlo';
+import { RESULTS_VERSION, SimulationMode, simulatePlan } from './calculators/MonteCarlo';
 import { AssetClass, Inflation, Job } from './calculators/PlanInputs';
 import { readyLineAt, readyOutcomes, summarizeReadyYears } from './calculators/ReadyLine';
-import { MonteCarloSettings } from './calculators/Settings';
+import { MonteCarloSettings, SavedSettings, migrateSettings } from './calculators/Settings';
 import {
   canonicalJson,
   cleanSummary,
@@ -13,17 +13,36 @@ import {
   summarizeRun,
 } from './resultSummary';
 
-const settings = (overrides: Partial<MonteCarloSettings> = {}): MonteCarloSettings => ({
+type Overrides = Partial<Omit<MonteCarloSettings, 'retirement'>> & {
+  retirement?: Omit<MonteCarloSettings['retirement'], 'noLaterThan'> & { noLaterThan?: string };
+};
+const settings = ({ retirement, ...overrides }: Overrides = {}): MonteCarloSettings => ({
+  version: 2,
   startingBalance: '200000',
   monthlyExpenses: '-3000',
   endYear: '2070',
-  retirement: { mode: 'ready', confidence: '90', date: '' },
+  retirement: { mode: 'ready', confidence: '90', date: '', noLaterThan: '', ...retirement },
   jobs: [],
   life_events: [],
   inflation: { averageAnnualReturnPercentage: '2.5', standardDeviationPercentage: '1' },
   asset_classes: [],
   ...overrides,
 });
+
+// A settings file from before version 2: income with an end date and a type,
+// a life event with an "At retirement" switch, and (unless left out, as in
+// files from before it was a setting) retirement without "No later than".
+const version1 = (overrides: Record<string, unknown> = {}): SavedSettings => ({
+  startingBalance: '200000',
+  monthlyExpenses: '-3000',
+  endYear: '2070',
+  retirement: { mode: 'ready', confidence: '90', date: '' },
+  jobs: [{ name: 'Job', postTaxAnnualIncome: '70000', adjustForInflation: true, startDate: '', endDate: '2040-01-01', atRetirement: 'stops' }],
+  life_events: [{ name: 'House', date: '', balanceChange: '-50000', monthlyExpensesChange: '0', atRetirement: true }],
+  inflation: { averageAnnualReturnPercentage: '2.5', standardDeviationPercentage: '1' },
+  asset_classes: [],
+  ...overrides,
+} as unknown as SavedSettings);
 
 describe('fnv1a64', () => {
   test('matches the published FNV-1a 64-bit values', () => {
@@ -62,9 +81,11 @@ describe('settingsFingerprint', () => {
       .not.toBe(settingsFingerprint(settings()));
   });
 
-  test('a file from before retirement was a setting matches the same plan saved today', () => {
-    const old = settings({ retirement: undefined });
-    expect(settingsFingerprint(old)).toBe(settingsFingerprint(settings()));
+  test('a file from before version 2 matches the same plan saved today', () => {
+    expect(settingsFingerprint(version1())).toBe(settingsFingerprint(migrateSettings(version1())));
+    expect(settingsFingerprint(version1({ retirement: undefined })))
+      .toBe(settingsFingerprint(migrateSettings(version1({ retirement: undefined }))));
+    expect(settingsFingerprint(version1())).not.toBe(settingsFingerprint(version1({ startingBalance: '1' })));
   });
 
   test('a summary is current only for the settings it was made from', () => {
@@ -84,13 +105,15 @@ describe('sameRun', () => {
     expect(sameRun(settings(), settings({ retirement: { mode: 'ready', confidence: '75', date: '' } }))).toBe(true);
     expect(sameRun(settings(), settings({ retirement: { mode: 'date', confidence: '90', date: '2040-01-01' } }))).toBe(false);
     expect(sameRun(settings(), settings({ monthlyExpenses: '-3001' }))).toBe(false);
-    expect(sameRun(settings({ retirement: undefined }), settings())).toBe(true);
+    expect(sameRun(version1(), migrateSettings(version1()))).toBe(true);
+    expect(sameRun(version1({ retirement: undefined }), migrateSettings(version1({ retirement: undefined })))).toBe(true);
+    expect(sameRun(version1(), migrateSettings(version1({ startingBalance: '1' })))).toBe(false);
   });
 });
 
 describe('summarizeRun', () => {
   const startYear = new Date().getFullYear() + 1;
-  const response = (mode: RetirementMode, { income = true, endYear = startYear + 40 } = {}) =>
+  const response = (mode: SimulationMode, { income = true, endYear = startYear + 40 } = {}) =>
     simulatePlan({
       startingBalance: 200000,
       monthlyExpenses: -3000,
@@ -151,13 +174,24 @@ describe('summarizeRun', () => {
   test('reads the desired success rate as the run does, and leaves out a planned year it cannot read', () => {
     const run = response('date');
     // Missing (an older file) or out of range: the run's default and limits.
-    expect(summarizeRun(run, settings({ retirement: undefined })).confidence).toBe(90);
+    const olderFile = { ...settings(), version: undefined, retirement: undefined } as unknown as SavedSettings;
+    expect(summarizeRun(run, olderFile).confidence).toBe(90);
     expect(summarizeRun(run, settings({ retirement: { mode: 'ready', confidence: '120', date: '' } })).confidence).toBe(99);
     const noDate = summarizeRun(run, settings({ retirement: { mode: 'date', confidence: '90', date: '' } }));
     expect(noDate.mode).toBe('date');
     expect(noDate.plannedRetirementYear).toBeUndefined();
     expect(summarizeRun(run, settings({ retirement: { mode: 'date', confidence: '90', date: 'soon' } })).plannedRetirementYear)
       .toBeUndefined();
+  });
+
+  test('a plan set to "Already retired" reads "already retired", like one with no work income', () => {
+    // It runs as a fixed date before the plan starts.
+    const retired = settings({ retirement: { mode: 'retired', confidence: '90', date: '' } });
+    const summary = summarizeRun(response('date'), retired);
+    expect(summary).toMatchObject({ mode: 'ready', alreadyRetired: true });
+    expect(summary.plannedRetirementYear).toBeUndefined();
+    expect(describeSummary(summary)).toMatch(/· already retired$/);
+    expect(cleanSummary(JSON.parse(JSON.stringify(summary)))).toEqual(summary);
   });
 
   test('with no work income, there is no ready year to find', () => {

@@ -1,4 +1,4 @@
-import type { MonteCarloSettings } from './calculators/Settings';
+import { MonteCarloSettings, SavedSettings, migrateSettings } from './calculators/Settings';
 
 const dollars = (text: string) => {
   const value = Number(text);
@@ -10,8 +10,13 @@ const dollars = (text: string) => {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 // A row someone filled in, as opposed to the blank row the form always shows.
+// Only text counts, including the date of an income end or a life event: a
+// blank row still has an end kind ("Retirement") and a date kind.
 const isFilledIn = (row: Record<string, unknown>) =>
-  Object.entries(row).some(([key, value]) => typeof value === 'string' && key !== 'atRetirement' && value.trim() !== '' && value.trim() !== '0');
+  Object.values(row).some((value) => {
+    const text = value && typeof value === 'object' ? (value as { date?: unknown }).date : value;
+    return typeof text === 'string' && text.trim() !== '' && text.trim() !== '0';
+  });
 
 /** Compare two lists of rows: by how many there are, then by what's in them. */
 const compareRows = (
@@ -28,12 +33,24 @@ const compareRows = (
   return JSON.stringify(filledA) === JSON.stringify(filledB) ? null : `${label}: same number, different details`;
 };
 
+const retireWhen = ({ retirement }: MonteCarloSettings) => {
+  if (retirement.mode === 'retired') return 'already retired';
+  if (retirement.mode === 'date') return `on ${retirement.date || 'a date not set yet'}`;
+  return 'when ready';
+};
+
 /**
  * The settings that differ between two scenarios, in words, for telling
  * apart scenarios that have the same tags. The app can say what differs,
  * not what to call the difference, so it's up to the user to tag it.
+ *
+ * Scenarios can be saved by different versions, so both are brought up to
+ * date first: otherwise an old and a new scenario would differ in format
+ * alone.
  */
-export const describeDifferences = (a: MonteCarloSettings, b: MonteCarloSettings): string[] => {
+export const describeDifferences = (savedA: SavedSettings, savedB: SavedSettings): string[] => {
+  const a = migrateSettings(savedA);
+  const b = migrateSettings(savedB);
   const differences: string[] = [];
   const compare = (label: string, x: string, y: string, format: (text: string) => string = (t) => t) => {
     if (x.trim() !== y.trim()) differences.push(`${label}: ${format(x)} vs ${format(y)}`);
@@ -41,14 +58,12 @@ export const describeDifferences = (a: MonteCarloSettings, b: MonteCarloSettings
   compare('Starting balance', a.startingBalance, b.startingBalance, dollars);
   compare('Monthly expenses', a.monthlyExpenses, b.monthlyExpenses, dollars);
   compare('Ending year', a.endYear, b.endYear);
-  // Files from before retirement was its own setting have none; they're
-  // brought up to date when loaded, so compare only when both have it.
-  if (a.retirement && b.retirement) {
-    const when = (s: MonteCarloSettings) =>
-      s.retirement!.mode === 'date' ? `on ${s.retirement!.date || 'a date not set yet'}` : 'as soon as ready';
-    compare('Retire', when(a), when(b));
-    compare('Desired success rate', a.retirement.confidence, b.retirement.confidence, (t) => `${t}%`);
+  compare('Retire', retireWhen(a), retireWhen(b));
+  // "No later than" only applies when retiring when ready.
+  if (a.retirement.mode === 'ready' && b.retirement.mode === 'ready') {
+    compare('No later than', a.retirement.noLaterThan, b.retirement.noLaterThan, (t) => t.trim() || 'none');
   }
+  compare('Desired success rate', a.retirement.confidence, b.retirement.confidence, (t) => `${t}%`);
   [
     compareRows('Income', ['income source', 'income sources'], a.jobs, b.jobs),
     compareRows('Life events', ['life event', 'life events'], a.life_events, b.life_events),

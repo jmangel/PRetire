@@ -1,5 +1,5 @@
-import { AssetClass, Inflation, Job, LifeEvent, MonteCarloResult } from "./PlanInputs";
-import { averageMarkets, buildCalendar, drawMarkets, simulateFutures } from "./Futures";
+import { AssetClass, AtRetirement, Inflation, Job, LifeEvent, MonteCarloResult } from "./PlanInputs";
+import { averageMarkets, buildCalendar, drawMarkets, endingBy, simulateFutures } from "./Futures";
 import { ReadyLineData, computeReadyLine, readyFutures, readyLineAt } from "./ReadyLine";
 
 /**
@@ -7,11 +7,26 @@ import { ReadyLineData, computeReadyLine, readyFutures, readyLineAt } from "./Re
  * - 'ready': each simulated future retires once its balance reaches the ready
  *   line at the chosen confidence (the default).
  * - 'date': every future retires on a fixed date.
+ * - 'retired': already retired when the plan starts.
  */
-export type RetirementMode = 'ready' | 'date';
+export type RetirementMode = 'ready' | 'date' | 'retired';
+
+/**
+ * How the futures are simulated. Already retired is simulated as a fixed
+ * date before the plan starts (see parsePlanInputs).
+ */
+export type SimulationMode = Exclude<RetirementMode, 'retired'>;
 
 export const parseRetirementMode = (value?: unknown): RetirementMode =>
-  value === 'date' ? 'date' : 'ready';
+  value === 'date' || value === 'retired' ? value : 'ready';
+
+/**
+ * The retirement date of a plan that has already retired: the last day
+ * before the first simulated year. Not the first day of that year: life
+ * events at Retirement would then happen in it, but they happened before
+ * the plan starts.
+ */
+export const alreadyRetiredDate = (startYear: number) => new Date(Date.UTC(startYear - 1, 11, 31));
 
 export const DEFAULT_CONFIDENCE = 90;
 export const MIN_CONFIDENCE = 50;
@@ -25,7 +40,7 @@ export const parseConfidence = (value?: unknown): number => {
 };
 
 export type MonteCarloResponse = {
-  mode: RetirementMode;
+  mode: SimulationMode;
   /** The first and last simulated years. */
   startYear: number;
   endYear: number;
@@ -69,16 +84,30 @@ export const parsePlanInputs = (formData: FormData): PlanInputs => {
   const startYear = simulationStartYear();
 
   const confidence = parseConfidence(formData.get('retirement[confidence]') ?? DEFAULT_CONFIDENCE);
+  const retirementMode = parseRetirementMode(formData.get('retirement[mode]'));
   const retirementDateValue = String(formData.get('retirement[date]') ?? '');
   const plannedRetirement =
-    parseRetirementMode(formData.get('retirement[mode]')) === 'date' && retirementDateValue.length > 0
-      ? new Date(retirementDateValue)
-      : undefined;
+    retirementMode === 'retired'
+      ? alreadyRetiredDate(startYear)
+      : retirementMode === 'date' && retirementDateValue.length > 0
+        ? new Date(retirementDateValue)
+        : undefined;
   // The form needs a date to run a fixed-date plan. Without one, retire when
   // ready rather than letting work income run to the end year.
-  const mode: RetirementMode = plannedRetirement ? 'date' : 'ready';
+  const mode: SimulationMode = plannedRetirement ? 'date' : 'ready';
 
-  const jobs = parseJobs(formData);
+  // "No later than" is only for plans that retire when ready. It ends all
+  // income that stops at retirement by that date, as if each row also had
+  // "or on this date if sooner". Moving only the forced retirement date
+  // wouldn't do: a forced retirement doesn't stop work income, so futures
+  // forced out by this date would keep their salary.
+  const noLaterThanValue = String(formData.get('retirement[noLaterThan]') ?? '');
+  const noLaterThan =
+    retirementMode === 'ready' && noLaterThanValue.length > 0 ? new Date(noLaterThanValue) : undefined;
+
+  const jobs = parseJobs(formData).map((job) =>
+    noLaterThan && job.atRetirement === 'stops' ? endingBy(job, noLaterThan) : job
+  );
   const lifeEvents = parseLifeEvents(formData);
   const assetClasses = zipFormDataArrays(formData, [
     {
@@ -117,7 +146,7 @@ export const parsePlanInputs = (formData: FormData): PlanInputs => {
 
   return {
     startingBalance, monthlyExpenses, jobs, lifeEvents, assetClasses, inflation,
-    startYear, endYear, mode, confidence, plannedRetirement,
+    startYear, endYear, mode, confidence, plannedRetirement, noLaterThan,
   };
 };
 
@@ -133,11 +162,16 @@ type PlanInputs = {
   inflation: Inflation;
   startYear: number;
   endYear: number;
-  mode: RetirementMode;
+  mode: SimulationMode;
   /** A percentage. */
   confidence: number;
   /** The fixed retirement date, in 'date' mode. */
   plannedRetirement?: Date;
+  /**
+   * The "No later than" date, in 'ready' mode. The jobs already end by it;
+   * it's kept to tell why futures were forced to retire.
+   */
+  noLaterThan?: Date;
   futures?: number;
   /** Random sequences for the ready line. */
   sequences?: number;
@@ -145,7 +179,7 @@ type PlanInputs = {
 
 export const simulatePlan = ({
   startingBalance, monthlyExpenses, jobs, lifeEvents, assetClasses, inflation,
-  startYear, endYear, mode, confidence, plannedRetirement, futures = FUTURES, sequences,
+  startYear, endYear, mode, confidence, plannedRetirement, noLaterThan, futures = FUTURES, sequences,
 }: PlanInputs): MonteCarloResponse => {
   const years = Math.max(0, endYear - startYear + 1);
   const markets = drawMarkets(assetClasses, inflation, futures, years);
@@ -163,6 +197,7 @@ export const simulatePlan = ({
     markets,
     averageMarkets: average,
     plannedRetirement,
+    noLaterThan,
     sequences,
   });
 
@@ -200,22 +235,21 @@ export default run;
 type JobInit = ConstructorParameters<typeof Job>[0];
 
 /**
- * Every field of an income source, in one place, with how each is stored:
- * 'number' fields are parsed as numbers on submit, 'boolean' fields are
- * switches, and 'string' fields are kept as text. The form's settings export
- * and import and parseJobs all read this list, so adding a field here is what
- * makes it saved, restored, and submitted. (Before, each of those had its own
- * copy, and missing one silently dropped the field.) `satisfies` keeps the
- * list in step with the fields Job accepts.
+ * Every field of an income source but its end, in one place, with how each
+ * is stored: 'number' fields are parsed as numbers on submit, 'boolean'
+ * fields are switches, and 'string' fields are kept as text. The form's
+ * settings export and import and parseJobs all read this list, so adding a
+ * field here is what makes it saved, restored, and submitted. (Before, each
+ * of those had its own copy, and missing one silently dropped the field.)
+ * `satisfies` keeps the list in step with the fields Job accepts. The end
+ * comes from the Ends picker instead (see incomeEnd).
  */
 export const JOB_FIELDS = {
   name: 'string',
   postTaxAnnualIncome: 'number',
   adjustForInflation: 'boolean',
   startDate: 'string',
-  endDate: 'string',
-  atRetirement: 'string',
-} as const satisfies Record<keyof JobInit, 'string' | 'number' | 'boolean'>;
+} as const satisfies Record<Exclude<keyof JobInit, 'endDate' | 'atRetirement'>, 'string' | 'number' | 'boolean'>;
 
 export type JobField = keyof typeof JOB_FIELDS;
 
@@ -228,54 +262,78 @@ type SubmittedJobField = Exclude<JobField, 'adjustForInflation'>;
 // One zipped form row: 'number' fields arrive parsed, the rest as text.
 type SubmittedJobRow = {
   [K in SubmittedJobField]: typeof JOB_FIELDS[K] extends 'number' ? number : string;
+} & {
+  endKind?: string;
+  endDate?: string;
+};
+
+/**
+ * Checkboxes only appear in FormData when checked, so their values can't be
+ * zipped by position like the other fields. Each per-row box submits its
+ * row index instead (see MonteCarloForm); these are the checked rows.
+ */
+const checkedRows = (formData: FormData, key: string) => new Set(formData.getAll(key).map(String));
+
+/**
+ * The engine reads an income's end the way it did before the Ends picker:
+ * as an income type ('stops' at retirement, or 'unaffected') and an end date.
+ * - Retirement: stops at retirement, or on the date if sooner and checked.
+ * - A date: on its own date, also after retiring.
+ * - Doesn't end: on its own dates, with no end date.
+ */
+export const incomeEnd = (
+  kind: string | undefined,
+  date: string | undefined,
+  sooner: boolean
+): { atRetirement: AtRetirement; endDate: string } => {
+  const text = String(date ?? '');
+  if (kind === 'date') return { atRetirement: 'unaffected', endDate: text };
+  if (kind === 'never') return { atRetirement: 'unaffected', endDate: '' };
+  return { atRetirement: 'stops', endDate: sooner ? text : '' };
 };
 
 export const parseJobs = (formData: FormData): Job[] => {
-  // Checkboxes only appear in FormData when checked, so their values can't be
-  // zipped by position like the other fields. Each toggle submits its row
-  // index instead (see MonteCarloForm).
-  const inflationAdjustedRows = new Set(
-    formData.getAll('jobs[][adjustForInflation]').map(String)
-  );
+  const inflationAdjustedRows = checkedRows(formData, 'jobs[][adjustForInflation]');
+  const endsSoonerRows = checkedRows(formData, 'jobs[][endsSooner]');
 
   const submittedFields = JOB_FIELD_NAMES.filter(
     (field): field is SubmittedJobField => field !== 'adjustForInflation'
   );
 
-  return zipFormDataArrays<SubmittedJobRow>(
-    formData,
-    submittedFields.map((field) => ({
+  return zipFormDataArrays<SubmittedJobRow>(formData, [
+    ...submittedFields.map((field) => ({
       formDataKey: `jobs[][${field}]`,
       resultsKey: field,
       isNum: JOB_FIELDS[field] === 'number',
-    }))
-  ).map((job, index) =>
+    })),
+    { formDataKey: 'jobs[][endKind]', resultsKey: 'endKind', isNum: false },
+    { formDataKey: 'jobs[][endDate]', resultsKey: 'endDate', isNum: false },
+  ]).map(({ endKind, endDate, ...job }, index) =>
     new Job({
       ...job,
       adjustForInflation: inflationAdjustedRows.has(String(index)) ? 'on' : '',
+      ...incomeEnd(endKind, endDate, endsSoonerRows.has(String(index))),
     })
   );
 };
 
-export const parseLifeEvents = (formData: FormData): LifeEvent[] => {
-  // Like the jobs' inflation switches, each "At retirement" switch submits
-  // its row index, since unchecked boxes are left out of the form data.
-  const atRetirementRows = new Set(formData.getAll('life_events[][atRetirement]').map(String));
-
-  return zipFormDataArrays<{ name: string; balanceChange: string; monthlyExpensesChange: string; date: string }>(formData, [
+export const parseLifeEvents = (formData: FormData): LifeEvent[] =>
+  zipFormDataArrays<{ name: string; balanceChange: string; monthlyExpensesChange: string; onKind?: string; date?: string }>(formData, [
     { formDataKey: 'life_events[][name]', resultsKey: 'name', isNum: false },
     { formDataKey: 'life_events[][balanceChange]', resultsKey: 'balanceChange', isNum: true },
     { formDataKey: 'life_events[][monthlyExpensesChange]', resultsKey: 'monthlyExpensesChange', isNum: true },
+    { formDataKey: 'life_events[][onKind]', resultsKey: 'onKind', isNum: false },
     { formDataKey: 'life_events[][date]', resultsKey: 'date', isNum: false },
-  ]).map((lifeEvent, index) =>
-    new LifeEvent({
+  ]).map(({ onKind, date, ...lifeEvent }) => {
+    const atRetirement = onKind === 'retirement';
+    return new LifeEvent({
       ...lifeEvent,
       balanceChange: String(lifeEvent.balanceChange),
       monthlyExpensesChange: String(lifeEvent.monthlyExpensesChange),
-      atRetirement: atRetirementRows.has(String(index)),
-    })
-  );
-};
+      date: atRetirement ? '' : String(date ?? ''),
+      atRetirement,
+    });
+  });
 
 const zipFormDataArrays = <T extends {}>(
   formData: FormData,
