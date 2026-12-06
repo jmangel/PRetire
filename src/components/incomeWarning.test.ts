@@ -45,8 +45,11 @@ describe('incomeNeverPaysWarning', () => {
     expect(warn({ mode: 'date', retirementDate: '' })).toBeUndefined();
     // A date before the plan starts: already retired, so it never pays.
     expect(warn({ mode: 'date', retirementDate: '2025-06-30', startDate: '' })).toBe(
-      'This income ends when you retire on June 30, 2025, before the plan starts, so it never pays. Did you mean "Doesn\'t end"?'
+      'This income ends when you retire on June 30, 2025, by the time the plan starts, so it never pays. Did you mean "Doesn\'t end"?'
     );
+    // Retiring on the plan's first day: that's the first day without it.
+    expect(warn({ mode: 'date', retirementDate: '2027-01-01', startDate: '' })).toMatch(/by the time the plan starts/);
+    expect(warn({ mode: 'date', retirementDate: '2027-01-02', startDate: '' })).toBeUndefined();
   });
 
   test('already retired: any income that ends at Retirement never pays', () => {

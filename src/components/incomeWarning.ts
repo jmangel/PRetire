@@ -37,9 +37,11 @@ export const incomeNeverPaysWarning = ({
   if (mode === 'date') {
     if (retirementDate === '') return undefined;
     const on = formatPlannedDate(new Date(retirementDate));
-    // Like already retired, whenever the income starts.
-    if (retirementDate < planStart) {
-      return `This income ends when you retire on ${on}, before the plan starts, so it never pays. ${DID_YOU_MEAN}`;
+    // Like already retired, whenever the income starts. (An end date is the
+    // first day without the income, so retiring on the first day of the plan
+    // counts too.)
+    if (retirementDate <= planStart) {
+      return `This income ends when you retire on ${on}, by the time the plan starts, so it never pays. ${DID_YOU_MEAN}`;
     }
     if (startDate === '' || retirementDate > startDate) return undefined;
     return `This income ends when you retire on ${on}, before it starts, so it never pays. ${DID_YOU_MEAN}`;
