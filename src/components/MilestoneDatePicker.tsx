@@ -1,18 +1,21 @@
 import { Form } from 'react-bootstrap';
 import { formatPlannedDate } from '../formatDate';
+import { Milestone, milestoneDate } from '../calculators/Settings';
 
 /*
  * One picker for every date field that can point to a milestone instead of
- * a date: income ends and life event dates. The only milestone so far is
- * Retirement, which in "when ready" plans has no fixed date.
+ * a date: income ends and life event dates. Retirement, which in "when
+ * ready" plans has no fixed date, and the named milestones from the Basic
+ * Settings tab.
  */
 
 /**
  * - 'retirement': when the plan retires.
  * - 'date': a date the user picks.
  * - 'never': no date (income that doesn't end).
+ * - 'milestone': a named milestone's date.
  */
-export type MilestoneDateKind = 'retirement' | 'date' | 'never';
+export type MilestoneDateKind = 'retirement' | 'date' | 'never' | 'milestone';
 
 export type MilestoneDate = {
   kind: MilestoneDateKind;
@@ -20,17 +23,31 @@ export type MilestoneDate = {
   date: string;
   /** With 'retirement', whether the "or on a date if sooner" box is checked. */
   sooner?: boolean;
+  /** With 'milestone', which one. */
+  id?: string;
 };
 
-const OPTION_LABELS: Record<MilestoneDateKind, string> = {
+const OPTION_LABELS: Record<PickerKind, string> = {
   retirement: 'Retirement',
   date: 'Pick a date…',
   never: "Doesn't end",
 };
 
+/** The kinds a picker lists itself. Named milestones come from its milestones. */
+export type PickerKind = Exclude<MilestoneDateKind, 'milestone'>;
+
+// A named milestone's option value: the select can't hold the id elsewhere.
+const MILESTONE_PREFIX = 'milestone:';
+
 const formatDate = (date: string) => {
   const parsed = new Date(date);
   return Number.isNaN(parsed.getTime()) ? date : formatPlannedDate(parsed);
+};
+
+/** A milestone as the pickers list it: its name, and its date if it has one. */
+export const milestoneLabel = ({ name, date }: Milestone) => {
+  const shown = name.trim() || 'Unnamed milestone';
+  return date ? `${shown} (${formatDate(date)})` : shown;
 };
 
 type Props = {
@@ -45,17 +62,28 @@ type Props = {
   names: { kind: string; date: string; sooner?: string };
   /** The row's index, submitted by the sooner box. */
   index: number;
-  /** The options, in order. */
-  kinds: MilestoneDateKind[];
+  /** The options, in order. Named milestones come right after Retirement. */
+  kinds: PickerKind[];
+  /** The named milestones. */
+  milestones?: Milestone[];
   value: MilestoneDate;
   onChange: (value: MilestoneDate) => void;
 };
 
-const MilestoneDatePicker = ({ id, label, names, index, kinds, value, onChange }: Props) => {
+const MilestoneDatePicker = ({ id, label, names, index, kinds, milestones = [], value, onChange }: Props) => {
   const setDate = (date: string) => onChange({ ...value, date });
 
   let dateField;
-  if (value.kind === 'date') {
+  if (value.kind === 'milestone') {
+    // The simulation doesn't know about milestones: a row on one submits its
+    // date, as a date.
+    dateField = (
+      <>
+        <input type="hidden" name={names.kind} value="date" />
+        <input type="hidden" name={names.date} value={milestoneDate(milestones, value.id ?? '')} />
+      </>
+    );
+  } else if (value.kind === 'date') {
     dateField = (
       <Form.Control
         type="date"
@@ -106,16 +134,30 @@ const MilestoneDatePicker = ({ id, label, names, index, kinds, value, onChange }
       <Form.Label htmlFor={`${id}_kind`}>{label}</Form.Label>
       <Form.Select
         id={`${id}_kind`}
-        name={names.kind}
-        value={value.kind}
-        onChange={(event) => onChange({ ...value, kind: event.target.value as MilestoneDateKind })}
+        name={value.kind === 'milestone' ? undefined : names.kind}
+        value={value.kind === 'milestone' ? `${MILESTONE_PREFIX}${value.id}` : value.kind}
+        onChange={(event) => {
+          const selected = event.target.value;
+          if (selected.startsWith(MILESTONE_PREFIX)) {
+            onChange({ ...value, kind: 'milestone', id: selected.slice(MILESTONE_PREFIX.length) });
+          } else {
+            onChange({ ...value, kind: selected as MilestoneDateKind, id: undefined });
+          }
+        }}
       >
-        {kinds.map((kind) => (
+        {kinds.flatMap((kind) => [
           <option key={kind} value={kind}>
             {/* A picked date shows as itself, not as the option's name. */}
             {kind === 'date' && value.date ? formatDate(value.date) : OPTION_LABELS[kind]}
-          </option>
-        ))}
+          </option>,
+          ...(kind === 'retirement'
+            ? milestones.map((milestone) => (
+                <option key={milestone.id} value={`${MILESTONE_PREFIX}${milestone.id}`}>
+                  {milestoneLabel(milestone)}
+                </option>
+              ))
+            : []),
+        ])}
       </Form.Select>
       {dateField}
     </Form.Group>

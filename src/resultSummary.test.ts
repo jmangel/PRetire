@@ -22,6 +22,7 @@ const settings = ({ retirement, ...overrides }: Overrides = {}): MonteCarloSetti
   monthlyExpenses: '-3000',
   endYear: '2070',
   retirement: { mode: 'ready', confidence: '90', date: '', noLaterThan: '', ...retirement },
+  milestones: [],
   jobs: [],
   life_events: [],
   inflation: { averageAnnualReturnPercentage: '2.5', standardDeviationPercentage: '1' },
@@ -79,6 +80,26 @@ describe('settingsFingerprint', () => {
     expect(settingsFingerprint(settings({ startingBalance: '200001' }))).not.toBe(settingsFingerprint(settings()));
     expect(settingsFingerprint(settings({ retirement: { mode: 'ready', confidence: '85', date: '' } })))
       .not.toBe(settingsFingerprint(settings()));
+  });
+
+  test('named milestones: a plan saved before them keeps its fingerprint; only milestone dates count', () => {
+    const job = (end: object) => ({ name: 'Job', postTaxAnnualIncome: '60000', adjustForInflation: true, startDate: '', end });
+    const onDate = settings({ jobs: [job({ kind: 'date', date: '2040-07-01' })] as MonteCarloSettings['jobs'] });
+    const { milestones, ...savedBefore } = onDate;
+    // Pinned: what the app gave for this plan before named milestones existed.
+    const before = `${RESULTS_VERSION}:2027:e897719f150a1747`;
+    expect(settingsFingerprint(savedBefore as SavedSettings, 2027)).toBe(before);
+    expect(settingsFingerprint(onDate, 2027)).toBe(before);
+
+    const onMilestone = (name: string, date: string) =>
+      settings({
+        milestones: [{ id: 'm1', name, date }],
+        jobs: [job({ kind: 'milestone', id: 'm1' })] as MonteCarloSettings['jobs'],
+      });
+    expect(settingsFingerprint(onMilestone('Alex retires', '2040-07-01'), 2027)).toBe(before);
+    expect(settingsFingerprint(onMilestone('Renamed', '2040-07-01'), 2027)).toBe(before);
+    expect(settingsFingerprint(onMilestone('Alex retires', '2041-07-01'), 2027)).not.toBe(before);
+    expect(sameRun(onMilestone('Alex retires', '2040-07-01'), onDate)).toBe(true);
   });
 
   test('a file from before version 2 matches the same plan saved today', () => {

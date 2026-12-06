@@ -155,6 +155,66 @@ describe('MonteCarloForm income buttons and warning', () => {
   });
 });
 
+describe('MonteCarloForm named milestones', () => {
+  const lifeEventDate = () => screen.getByLabelText('Date') as HTMLSelectElement;
+
+  test('rows on a milestone submit its date, and move when it does', () => {
+    const { form } = renderForm();
+    fireEvent.click(screen.getByText('Add milestone'));
+    fireEvent.change(screen.getByLabelText('Milestone 1 name'), { target: { value: 'Kids start college' } });
+    fireEvent.change(screen.getByLabelText('Milestone 1 date'), { target: { value: '2035-09-01' } });
+
+    fireEvent.change(ends()[0], { target: { value: 'milestone:m1' } });
+    fireEvent.change(lifeEventDate(), { target: { value: 'milestone:m1' } });
+    expect(within(ends()[0]).getByRole('option', { selected: true })).toHaveTextContent(
+      'Kids start college (September 1, 2035)'
+    );
+    let data = new FormData(form);
+    expect(data.getAll('jobs[][endKind]')).toEqual(['date']);
+    expect(data.getAll('jobs[][endDate]')).toEqual(['2035-09-01']);
+    expect(data.getAll('life_events[][onKind]')).toEqual(['date']);
+    expect(data.getAll('life_events[][date]')).toEqual(['2035-09-01']);
+
+    fireEvent.change(screen.getByLabelText('Milestone 1 date'), { target: { value: '2036-09-01' } });
+    data = new FormData(form);
+    expect(data.getAll('jobs[][endDate]')).toEqual(['2036-09-01']);
+    expect(data.getAll('life_events[][date]')).toEqual(['2036-09-01']);
+  });
+
+  test('removing a milestone leaves its rows on its date', () => {
+    const { form } = renderForm();
+    fireEvent.click(screen.getByText('Add milestone'));
+    fireEvent.change(screen.getByLabelText('Milestone 1 date'), { target: { value: '2035-09-01' } });
+    fireEvent.change(ends()[0], { target: { value: 'milestone:m1' } });
+
+    fireEvent.click(screen.getByLabelText('Remove milestone 1'));
+    expect(screen.queryByLabelText('Milestone 1 date')).not.toBeInTheDocument();
+    expect(ends()[0].value).toBe('date');
+    expect(new FormData(form).getAll('jobs[][endDate]')).toEqual(['2035-09-01']);
+  });
+
+  test('exports milestones and the rows on them, and imports them back', async () => {
+    const readExport = captureExport();
+    const { form } = renderForm();
+    fireEvent.click(screen.getByText('Add milestone'));
+    fireEvent.change(screen.getByLabelText('Milestone 1 name'), { target: { value: 'Alex retires' } });
+    fireEvent.change(screen.getByLabelText('Milestone 1 date'), { target: { value: '2040-07-01' } });
+    fireEvent.change(ends()[0], { target: { value: 'milestone:m1' } });
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+    expect(settings.milestones).toEqual([{ id: 'm1', name: 'Alex retires', date: '2040-07-01' }]);
+    expect(settings.jobs[0].end).toEqual({ kind: 'milestone', id: 'm1' });
+
+    cleanup();
+    const { form: fresh } = renderForm();
+    importSettings(fresh, settings);
+    expect(await screen.findByDisplayValue('Alex retires')).toBeInTheDocument();
+    await waitFor(() => expect(ends()[0].value).toBe('milestone:m1'));
+    expect(new FormData(fresh).getAll('jobs[][endDate]')).toEqual(['2040-07-01']);
+    expect(form).not.toBe(fresh);
+  });
+});
+
 describe('MonteCarloForm settings export and import', () => {
   // Export and import read the form by field name, so a JOB_FIELDS entry with
   // no input would be saved as "" and never restored.

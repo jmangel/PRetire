@@ -4,6 +4,7 @@ import { FetcherWithComponents } from 'react-router-dom';
 import HasManyRows from './HasManyRows';
 import ScenarioBar from './ScenarioBar';
 import MilestoneDatePicker, { MilestoneDate } from './MilestoneDatePicker';
+import MilestoneList from './MilestoneList';
 import { incomeNeverPaysWarning } from './incomeWarning';
 import {
   JOB_FIELD_NAMES,
@@ -19,6 +20,7 @@ import {
   IncomeEnd,
   JobSettings,
   LifeEventDate,
+  Milestone,
   MonteCarloSettings,
   SETTINGS_VERSION,
   SavedSettings,
@@ -46,6 +48,7 @@ const DEFAULT_LIFE_EVENT_DATE: MilestoneDate = { kind: 'date', date: '' };
 
 /** An income's saved end, as its Ends picker shows it. */
 const pickerFromIncomeEnd = (end?: IncomeEnd): MilestoneDate => {
+  if (end?.kind === 'milestone') return { kind: 'milestone', id: end.id, date: '' };
   if (end?.kind === 'date') return { kind: 'date', date: end.date };
   if (end?.kind === 'never') return { kind: 'never', date: '' };
   const date = end?.date ?? '';
@@ -53,17 +56,31 @@ const pickerFromIncomeEnd = (end?: IncomeEnd): MilestoneDate => {
 };
 
 /** What an Ends picker saves. A date that isn't used isn't saved. */
-const incomeEndFromPicker = ({ kind, date, sooner }: MilestoneDate): IncomeEnd => {
+const incomeEndFromPicker = ({ kind, date, sooner, id }: MilestoneDate): IncomeEnd => {
+  if (kind === 'milestone') return { kind, id: id ?? '' };
   if (kind === 'date') return { kind, date };
   if (kind === 'never') return { kind };
   return { kind: 'retirement', date: sooner ? date : '' };
 };
 
-const pickerFromLifeEventDate = (on?: LifeEventDate): MilestoneDate =>
-  on?.kind === 'retirement' ? { kind: 'retirement', date: '' } : { kind: 'date', date: on?.date ?? '' };
+const pickerFromLifeEventDate = (on?: LifeEventDate): MilestoneDate => {
+  if (on?.kind === 'retirement') return { kind: 'retirement', date: '' };
+  if (on?.kind === 'milestone') return { kind: 'milestone', id: on.id, date: '' };
+  return { kind: 'date', date: on?.date ?? '' };
+};
 
-const lifeEventDateFromPicker = ({ kind, date }: MilestoneDate): LifeEventDate =>
-  kind === 'retirement' ? { kind } : { kind: 'date', date };
+const lifeEventDateFromPicker = ({ kind, date, id }: MilestoneDate): LifeEventDate => {
+  if (kind === 'retirement') return { kind };
+  if (kind === 'milestone') return { kind, id: id ?? '' };
+  return { kind: 'date', date };
+};
+
+/**
+ * A picker on a removed milestone keeps that milestone's date, so the plan
+ * doesn't change.
+ */
+const offMilestone = (value: MilestoneDate, { id, date }: Milestone): MilestoneDate =>
+  value.kind === 'milestone' && value.id === id ? { kind: 'date', date } : value;
 
 /** Replace one row's value in a per-row list. */
 const setRow = <T,>(set: Dispatch<SetStateAction<T[]>>, index: number, value: T) =>
@@ -301,6 +318,11 @@ const MonteCarloForm = ({
   const [incomeAmounts, setIncomeAmounts] = useState<string[]>([]);
   const [incomeStarts, setIncomeStarts] = useState<string[]>([]);
   const [lifeEventDates, setLifeEventDates] = useState<MilestoneDate[]>([]);
+  const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const removeMilestone = (milestone: Milestone) => {
+    setIncomeEnds((ends) => ends.map((end) => offMilestone(end, milestone)));
+    setLifeEventDates((dates) => dates.map((date) => offMilestone(date, milestone)));
+  };
   const [numAssetClasses, setNumAssetClasses] = useState(2);
   const [activeSettingsTab, setActiveSettingsTab] = useState(0);
   const [exportFileName, setExportFileName] = useState('pretire-montecarlo-settings');
@@ -365,6 +387,7 @@ const MonteCarloForm = ({
         date: getSettingValue('retirement[date]'),
         noLaterThan: hasNoLaterThan ? getSettingValue('retirement[noLaterThan]') : '',
       },
+      milestones,
       jobs: collectRepeatedGroup('jobs', JOB_FIELD_NAMES).map((row, index) => ({
         ...(Object.fromEntries(
           JOB_FIELD_NAMES.map((field) => [
@@ -512,6 +535,7 @@ const MonteCarloForm = ({
     setIncomeAmounts(settings.jobs.map((job) => job.postTaxAnnualIncome));
     setIncomeStarts(settings.jobs.map((job) => job.startDate));
     setLifeEventDates(settings.life_events.map((event) => pickerFromLifeEventDate(event.on)));
+    setMilestones(settings.milestones);
     const targetJobs = Math.max(settings.jobs.length, 1);
     const targetLifeEvents = Math.max(settings.life_events.length, 1);
     const targetAssetClasses = Math.max(settings.asset_classes.length, 1);
@@ -904,6 +928,9 @@ const MonteCarloForm = ({
                 </Form.Text>
               </Form.Group>
             </Col>
+            <Col xs={12} className="mt-3">
+              <MilestoneList milestones={milestones} onChange={setMilestones} onRemove={removeMilestone} />
+            </Col>
           </Row>
 
           {/* Jobs/Income Sources */}
@@ -984,6 +1011,7 @@ const MonteCarloForm = ({
                       names={{ kind: 'jobs[][endKind]', date: 'jobs[][endDate]', sooner: 'jobs[][endsSooner]' }}
                       index={index}
                       kinds={['retirement', 'date', 'never']}
+                      milestones={milestones}
                       value={incomeEnds[index] ?? DEFAULT_INCOME_END}
                       onChange={(value) => setRow(setIncomeEnds, index, value)}
                     />
@@ -1063,6 +1091,7 @@ const MonteCarloForm = ({
                       names={{ kind: 'life_events[][onKind]', date: 'life_events[][date]' }}
                       index={index}
                       kinds={['retirement', 'date']}
+                      milestones={milestones}
                       value={lifeEventDates[index] ?? DEFAULT_LIFE_EVENT_DATE}
                       onChange={(value) => setRow(setLifeEventDates, index, value)}
                     />

@@ -15,15 +15,27 @@ export const SETTINGS_VERSION = 2;
  * - 'date': on `date`, also after retiring (part-time work, rent for some
  *   years).
  * - 'never': runs to the end year (Social Security, a pension).
- * Named milestones will add their own kind here.
+ * - 'milestone': on a named milestone's date, like 'date'.
  */
 export type IncomeEnd =
   | { kind: 'retirement'; date: string }
   | { kind: 'date'; date: string }
-  | { kind: 'never' };
+  | { kind: 'never' }
+  | { kind: 'milestone'; id: string };
 
-/** When a life event happens: at retirement, or on a date. */
-export type LifeEventDate = { kind: 'retirement' } | { kind: 'date'; date: string };
+/** When a life event happens: at retirement, on a date, or on a named milestone. */
+export type LifeEventDate = { kind: 'retirement' } | { kind: 'date'; date: string } | { kind: 'milestone'; id: string };
+
+/**
+ * A named date, like "Alex retires" or "Kids start college", that income
+ * ends and life events can use. Rows point to it by id, so editing its date
+ * moves them all.
+ */
+export type Milestone = { id: string; name: string; date: string };
+
+/** A milestone's date, or '' when there's no milestone with this id. */
+export const milestoneDate = (milestones: Milestone[], id: string) =>
+  milestones.find((milestone) => milestone.id === id)?.date ?? '';
 
 // One exported income source: switches are saved as booleans, every other
 // field as text, and the end as an IncomeEnd.
@@ -68,9 +80,14 @@ export type MonteCarloSettings = {
   monthlyExpenses: string;
   endYear: string;
   retirement: RetirementSettings;
+  /** Named milestones, in the order the Basic Settings tab lists them. */
+  milestones: Milestone[];
   jobs: JobSettings[];
   life_events: LifeEventSettings[];
 } & MarketSettings;
+
+/** A version 2 file saved before named milestones, which has none. */
+type SettingsWithoutMilestones = Omit<MonteCarloSettings, 'milestones'> & { milestones?: Milestone[] };
 
 /**
  * A settings file saved before version 2, which had no version number.
@@ -105,7 +122,7 @@ type SettingsVersion1 = {
  * A settings file of any version: saved scenarios and imported files can
  * be older than the form. migrateSettings brings them up to date.
  */
-export type SavedSettings = MonteCarloSettings | SettingsVersion1;
+export type SavedSettings = MonteCarloSettings | SettingsWithoutMilestones | SettingsVersion1;
 
 /**
  * Whether migrateSettings can read this file: version 2, or version 1, which
@@ -122,13 +139,51 @@ export const hasKnownSettingsVersion = (settings: object) => {
  * the same results it did then.
  */
 export const migrateSettings = (imported: SavedSettings): MonteCarloSettings => {
-  if (imported.version === SETTINGS_VERSION) return imported;
+  if (imported.version === SETTINGS_VERSION) return withMilestones(imported);
   // The types allow no other version, but a file can hold anything. Files
   // are checked with hasKnownSettingsVersion before they get here.
   if (!hasKnownSettingsVersion(imported)) {
     throw new Error(`Unknown settings version: ${JSON.stringify((imported as { version?: unknown }).version)}`);
   }
   return toVersion2(withRetirement(imported));
+};
+
+/**
+ * The settings as the simulation sees them: each row on a named milestone
+ * is on that milestone's date instead, and the milestone list is left out.
+ * So renaming a milestone doesn't change a plan's results, and a plan
+ * saved before named milestones gives the same fingerprint as before.
+ */
+export const withMilestoneDates = (saved: SavedSettings): Omit<MonteCarloSettings, 'milestones'> => {
+  const { milestones, ...settings } = migrateSettings(saved);
+  const onDate = (id: string) => ({ kind: 'date' as const, date: milestoneDate(milestones, id) });
+  return {
+    ...settings,
+    jobs: settings.jobs.map((job) => (job.end.kind === 'milestone' ? { ...job, end: onDate(job.end.id) } : job)),
+    life_events: settings.life_events.map((event) =>
+      event.on.kind === 'milestone' ? { ...event, on: onDate(event.on.id) } : event
+    ),
+  };
+};
+
+/**
+ * Files saved before named milestones have none. A row that points to a
+ * milestone the file doesn't have (an edited file) gets a blank date
+ * instead, as the form shows it.
+ */
+const withMilestones = (settings: SettingsWithoutMilestones): MonteCarloSettings => {
+  const milestones = Array.isArray(settings.milestones) ? settings.milestones : [];
+  const known = (id: string) => milestones.some((milestone) => milestone.id === id);
+  return {
+    ...settings,
+    milestones,
+    jobs: settings.jobs.map((job) =>
+      job.end?.kind === 'milestone' && !known(job.end.id) ? { ...job, end: { kind: 'date', date: '' } } : job
+    ),
+    life_events: settings.life_events.map((event) =>
+      event.on?.kind === 'milestone' && !known(event.on.id) ? { ...event, on: { kind: 'date', date: '' } } : event
+    ),
+  };
 };
 
 /**
@@ -203,6 +258,7 @@ const toVersion2 = (settings: SettingsVersion1): MonteCarloSettings => {
     ...settings,
     version: SETTINGS_VERSION,
     retirement: { ...retirement, noLaterThan: '' },
+    milestones: [],
     jobs: settings.jobs.map(({ endDate, atRetirement, ...job }) => {
       const date = String(endDate ?? '');
       let end: IncomeEnd;

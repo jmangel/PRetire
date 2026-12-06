@@ -23,12 +23,37 @@ const version1 = (jobs: object[], extra: object = {}) =>
   settingsWith(jobs, { retirement: { mode: 'ready', confidence: '85', date: '' }, ...extra });
 
 describe('migrateSettings', () => {
-  test('leaves version 2 files alone', () => {
+  test('leaves version 2 files alone, but for adding milestones to those saved before them', () => {
     const current = settingsWith(
       [{ name: '', postTaxAnnualIncome: '90000', adjustForInflation: true, startDate: '', end: { kind: 'never' } }],
       { version: 2, retirement: { mode: 'retired', confidence: '85', date: '', noLaterThan: '' } }
     );
-    expect(migrateSettings(current)).toBe(current);
+    expect(migrateSettings(current)).toEqual({ ...current, milestones: [] });
+
+    const withMilestones = { ...current, milestones: [{ id: 'm1', name: 'Alex retires', date: '2040-07-01' }] };
+    expect(migrateSettings(withMilestones)).toEqual(withMilestones);
+  });
+
+  test('keeps rows on a milestone the file has, and gives a blank date to rows on one it lacks', () => {
+    const onMilestone = (id: string) => ({ kind: 'milestone', id });
+    const file = settingsWith(
+      [
+        { name: 'A', postTaxAnnualIncome: '1', adjustForInflation: true, startDate: '', end: onMilestone('m1') },
+        { name: 'B', postTaxAnnualIncome: '1', adjustForInflation: true, startDate: '', end: onMilestone('gone') },
+      ],
+      {
+        version: 2,
+        retirement: { mode: 'ready', confidence: '85', date: '', noLaterThan: '' },
+        milestones: [{ id: 'm1', name: 'Kids start college', date: '2035-09-01' }],
+        life_events: [
+          { name: 'C', balanceChange: '0', monthlyExpensesChange: '0', on: onMilestone('m1') },
+          { name: 'D', balanceChange: '0', monthlyExpensesChange: '0', on: onMilestone('gone') },
+        ],
+      }
+    );
+    const migrated = migrateSettings(file);
+    expect(migrated.jobs.map((row) => row.end)).toEqual([onMilestone('m1'), { kind: 'date', date: '' }]);
+    expect(migrated.life_events.map((row) => row.on)).toEqual([onMilestone('m1'), { kind: 'date', date: '' }]);
   });
 
   test('knows version 2 and version 1 (no version) only', () => {

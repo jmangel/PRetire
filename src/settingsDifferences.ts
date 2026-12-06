@@ -1,4 +1,4 @@
-import { MonteCarloSettings, SavedSettings, migrateSettings } from './calculators/Settings';
+import { MonteCarloSettings, SavedSettings, migrateSettings, withMilestoneDates } from './calculators/Settings';
 
 const dollars = (text: string) => {
   const value = Number(text);
@@ -33,7 +33,7 @@ const compareRows = (
   return JSON.stringify(filledA) === JSON.stringify(filledB) ? null : `${label}: same number, different details`;
 };
 
-const retireWhen = ({ retirement }: MonteCarloSettings) => {
+const retireWhen = ({ retirement }: Pick<MonteCarloSettings, 'retirement'>) => {
   if (retirement.mode === 'retired') return 'already retired';
   if (retirement.mode === 'date') return `on ${retirement.date || 'a date not set yet'}`;
   return 'when ready';
@@ -46,11 +46,13 @@ const retireWhen = ({ retirement }: MonteCarloSettings) => {
  *
  * Scenarios can be saved by different versions, so both are brought up to
  * date first: otherwise an old and a new scenario would differ in format
- * alone.
+ * alone. Rows on a named milestone compare by its date, and the milestones
+ * by name and date.
  */
 export const describeDifferences = (savedA: SavedSettings, savedB: SavedSettings): string[] => {
-  const a = migrateSettings(savedA);
-  const b = migrateSettings(savedB);
+  const a = withMilestoneDates(savedA);
+  const b = withMilestoneDates(savedB);
+  const namedDates = (saved: SavedSettings) => migrateSettings(saved).milestones.map(({ name, date }) => ({ name, date }));
   const differences: string[] = [];
   const compare = (label: string, x: string, y: string, format: (text: string) => string = (t) => t) => {
     if (x.trim() !== y.trim()) differences.push(`${label}: ${format(x)} vs ${format(y)}`);
@@ -65,11 +67,12 @@ export const describeDifferences = (savedA: SavedSettings, savedB: SavedSettings
   }
   compare('Desired success rate', a.retirement.confidence, b.retirement.confidence, (t) => `${t}%`);
   [
+    compareRows('Milestones', ['milestone', 'milestones'], namedDates(savedA), namedDates(savedB)),
     compareRows('Income', ['income source', 'income sources'], a.jobs, b.jobs),
     compareRows('Life events', ['life event', 'life events'], a.life_events, b.life_events),
     compareRows('Asset allocation', ['asset class', 'asset classes'], a.asset_classes, b.asset_classes),
   ].forEach((difference) => difference && differences.push(difference));
-  const inflation = (s: MonteCarloSettings) =>
+  const inflation = (s: Pick<MonteCarloSettings, 'inflation'>) =>
     `${s.inflation.averageAnnualReturnPercentage}% ± ${s.inflation.standardDeviationPercentage}%`;
   compare('Inflation', inflation(a), inflation(b));
   return differences;
