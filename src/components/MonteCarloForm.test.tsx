@@ -1401,7 +1401,9 @@ describe('MonteCarloForm scenario library', () => {
     renderForm();
     openLibrary();
     expect(screen.getByLabelText('Results of Current')).toHaveTextContent(/^89% · ready 2040$/);
-    expect(screen.getByLabelText('Results of Older')).toHaveTextContent('89% · ready 2040out of date');
+    expect(screen.getByLabelText('Results of Older')).toHaveTextContent(
+      /^89% · ready 2040out of dateThe calculation changed since this ran\. Run it again\.$/
+    );
     expect(screen.getByLabelText('Results of Never run')).toHaveTextContent(/^Not run$/);
   });
 
@@ -1409,9 +1411,14 @@ describe('MonteCarloForm scenario library', () => {
     jest.useFakeTimers('modern');
     jest.setSystemTime(new Date('2026-12-31T23:30:00'));
     try {
-      const summary = { mode: 'ready', successRate: 0.894, medianReadyYear: 2040, confidence: 90, fingerprint: settingsFingerprint(settings, 2027) };
+      const summary = { mode: 'ready', successRate: 0.894, medianReadyYear: 2040, confidence: 90, fingerprint: settingsFingerprint(settings, 2027), startYear: 2027 };
+      // Saved before summaries kept their year: the fingerprint has it.
+      const { startYear: _year, ...withoutYear } = summary;
       window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({
-        scenarios: [{ id: 'a', name: 'Eve', savedAt: '2026-12-31T00:00:00.000Z', settings, summary }],
+        scenarios: [
+          { id: 'a', name: 'Eve', savedAt: '2026-12-31T00:00:00.000Z', settings, summary },
+          { id: 'b', name: 'Older', savedAt: '2026-12-31T00:00:00.000Z', settings, summary: withoutYear },
+        ],
       }));
       renderForm();
       openLibrary();
@@ -1420,10 +1427,70 @@ describe('MonteCarloForm scenario library', () => {
       jest.setSystemTime(new Date('2027-01-01T00:30:00'));
       fireEvent.click(screen.getByRole('button', { name: /^Hide library/ }));
       openLibrary();
-      expect(screen.getByLabelText('Results of Eve')).toHaveTextContent('89% · ready 2040out of date');
+      // It says when it ran, and what to do.
+      expect(screen.getByLabelText('Results of Eve')).toHaveTextContent(
+        /^89% · ready 2040From 2026Update the starting balance, then run it again\.$/
+      );
+      expect(screen.getByLabelText('Results of Older')).toHaveTextContent(
+        /^89% · ready 2040From 2026Update the starting balance, then run it again\.$/
+      );
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  test("Compare shows a scenario's stored results, shaded", () => {
+    const summary = { mode: 'ready', successRate: 0.962, medianReadyYear: 2038, confidence: 90, fingerprint: settingsFingerprint(settings), startYear: new Date().getFullYear() + 1 };
+    window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({
+      scenarios: [{ id: 'a', name: 'Plan', savedAt: '2026-10-01T00:00:00.000Z', settings, tags: { dimensions: { Household: 'Single' }, labels: [] }, summary }],
+    }));
+    renderForm();
+    openLibrary();
+    fireEvent.click(within(library()).getByRole('button', { name: 'Compare' }));
+    const planCell = within(library()).getByLabelText('Household Single');
+    expect(planCell).toHaveTextContent(/^96% · 2038Plan/);
+    expect(planCell).toHaveStyle({ background: '#0b4fc4' });
+    expect(within(planCell).getByRole('button', { name: 'Load Plan' })).toBeInTheDocument();
+  });
+
+  test('switching to Compare after New Year shows the results as from last year', () => {
+    jest.useFakeTimers('modern');
+    jest.setSystemTime(new Date('2026-12-31T23:30:00'));
+    try {
+      const summary = { mode: 'ready', successRate: 0.894, medianReadyYear: 2040, confidence: 90, fingerprint: settingsFingerprint(settings, 2027), startYear: 2027 };
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({
+        scenarios: [{ id: 'a', name: 'Eve', savedAt: '2026-12-31T00:00:00.000Z', settings, tags: { dimensions: { Household: 'Single' }, labels: [] }, summary }],
+      }));
+      renderForm();
+      openLibrary();
+      // Only the library renders again: the switch is its own.
+      jest.setSystemTime(new Date('2027-01-01T00:30:00'));
+      fireEvent.click(within(library()).getByRole('button', { name: 'Compare' }));
+      expect(within(library()).getByLabelText('Household Single')).toHaveTextContent('From 2026');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('Compare shows the scenarios in a grid, and Run there picks and runs one', async () => {
+    sample();
+    const { submit } = renderForm();
+    openLibrary();
+    fireEvent.click(within(library()).getByRole('button', { name: 'Compare' }));
+    expect(within(library()).queryByLabelText('Group by')).toBeNull();
+    const grid = within(library()).getByRole('table', { name: 'Compare grid' });
+    expect(within(grid).getByLabelText('Household Married, Location Austin')).toHaveTextContent('Not run');
+
+    // The filters pin the grid.
+    toggleFilter('Location', 'Austin');
+    expect(within(grid).getAllByRole('columnheader').map((th) => th.textContent).slice(1)).toEqual(['Austin']);
+
+    fireEvent.click(within(grid).getByRole('button', { name: 'Run Austin married' }));
+    expect(screen.getByLabelText('Saved scenarios')).toHaveDisplayValue('Austin married');
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(within(library()).getByRole('button', { name: 'List' }));
+    expect(within(library()).getByLabelText('Group by')).toBeInTheDocument();
   });
 
   test('with nothing saved, says how to start', () => {
@@ -1496,7 +1563,7 @@ describe('MonteCarloForm result summaries', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save scenario' }));
   };
   const stored = () => JSON.parse(window.localStorage.getItem('pretire.savedScenarios.v1')!).scenarios;
-  const ranSummary = { mode: 'ready', successRate: 0.5, alreadyRetired: true, confidence: 90 };
+  const ranSummary = { mode: 'ready', successRate: 0.5, alreadyRetired: true, confidence: 90, startYear };
 
   test('saving keeps the last run with the scenario, only if it ran these settings', () => {
     const { form, run } = renderWithRuns();

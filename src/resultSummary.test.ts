@@ -6,6 +6,9 @@ import {
   canonicalJson,
   cleanSummary,
   describeSummary,
+  describeSummaryShort,
+  outOfDate,
+  parseFingerprint,
   fnv1a64,
   isSummaryCurrent,
   sameRun,
@@ -163,6 +166,7 @@ describe('summarizeRun', () => {
       ...(expected.median !== undefined ? { medianReadyYear: expected.median } : {}),
       confidence: 75,
       fingerprint: settingsFingerprint(at75, startYear),
+      startYear,
     });
   });
 
@@ -176,12 +180,14 @@ describe('summarizeRun', () => {
       plannedRetirementYear: startYear + 12,
       confidence: 90,
       fingerprint: settingsFingerprint(dated),
+      startYear,
     });
   });
 
   test('uses the year the run started in', () => {
     const run = { ...response('date'), startYear: 2020 };
     expect(summarizeRun(run, settings()).fingerprint).toBe(settingsFingerprint(settings(), 2020));
+    expect(summarizeRun(run, settings()).startYear).toBe(2020);
   });
 
   test('with no years left to retire in, there is no ready year, but that is not "already retired"', () => {
@@ -229,6 +235,8 @@ describe('cleanSummary', () => {
     expect(cleanSummary({ ...good, extra: 'x' })).toEqual(good);
     expect(cleanSummary({ ...good, mode: 'soon' })).toBeUndefined();
     expect(cleanSummary({ ...good, successRate: 1.5 })).toBeUndefined();
+    expect(cleanSummary({ ...good, startYear: 2027 })).toEqual({ ...good, startYear: 2027 });
+    expect(cleanSummary({ ...good, startYear: '2027' })).toBeUndefined();
     expect(cleanSummary({ ...good, medianReadyYear: '2040' })).toBeUndefined();
     expect(cleanSummary({ ...good, fingerprint: 1 })).toBeUndefined();
     expect(cleanSummary('89%')).toBeUndefined();
@@ -258,5 +266,63 @@ describe('describeSummary', () => {
     expect(describeSummary({ ...base, mode: 'date', successRate: 0.998 })).toBe('99%');
     expect(describeSummary({ ...base, mode: 'date', successRate: 0.002 })).toBe('1%');
     expect(describeSummary({ ...base, mode: 'date', successRate: 1 })).toBe('100%');
+  });
+});
+
+describe('describeSummaryShort', () => {
+  const base = { confidence: 90, fingerprint: '1:abc' };
+  test('says the success rate, then the year, in few words', () => {
+    expect(describeSummaryShort({ ...base, mode: 'ready', successRate: 0.894, medianReadyYear: 2040 })).toBe('89% · 2040');
+    expect(describeSummaryShort({ ...base, mode: 'ready', successRate: 0.4 })).toBe('40% · never');
+    expect(describeSummaryShort({ ...base, mode: 'ready', successRate: 0.5, alreadyRetired: true })).toBe('50% · retired');
+    expect(describeSummaryShort({ ...base, mode: 'date', successRate: 0.8, plannedRetirementYear: 2045 })).toBe('80% · retire 2045');
+    expect(describeSummaryShort({ ...base, mode: 'date', successRate: 0.998 })).toBe('99%');
+  });
+});
+
+describe('parseFingerprint', () => {
+  test('reads back the version and year a fingerprint was made with', () => {
+    expect(parseFingerprint(settingsFingerprint(settings(), 2027))).toEqual({ version: RESULTS_VERSION, startYear: 2027 });
+  });
+});
+
+describe('outOfDate', () => {
+  const summary = (fingerprint: string, startYear?: number) => ({
+    mode: 'ready' as const, successRate: 0.9, confidence: 90, fingerprint, ...(startYear ? { startYear } : {}),
+  });
+  test('is nothing while the summary is current', () => {
+    expect(outOfDate(summary(settingsFingerprint(settings(), 2027), 2027), settings(), 2027)).toBeUndefined();
+  });
+
+  test('from an earlier year, says when it ran and to update the balance', () => {
+    expect(outOfDate(summary(settingsFingerprint(settings(), 2026), 2026), settings(), 2027)).toEqual({
+      label: 'From 2025',
+      hint: 'Update the starting balance, then run it again.',
+    });
+  });
+
+  test('from an older calculation, says the calculation changed', () => {
+    const older = summary(settingsFingerprint(settings(), 2027).replace(/^\d+:/, '0:'), 2027);
+    expect(outOfDate(older, settings(), 2027)).toEqual({
+      label: 'out of date',
+      hint: 'The calculation changed since this ran. Run it again.',
+    });
+  });
+
+  test('from an older calculation and an earlier year, the calculation comes first', () => {
+    const both = summary(settingsFingerprint(settings(), 2026).replace(/^\d+:/, '0:'), 2026);
+    expect(outOfDate(both, settings(), 2027)?.hint).toBe('The calculation changed since this ran. Run it again.');
+  });
+
+  test('saved before the year was kept, reads the year from the fingerprint', () => {
+    expect(outOfDate(summary(settingsFingerprint(settings(), 2026)), settings(), 2027)).toEqual({
+      label: 'From 2025',
+      hint: 'Update the starting balance, then run it again.',
+    });
+  });
+
+  test('stale for any other reason, just says to run it again', () => {
+    const otherSettings = summary(settingsFingerprint(settings({ startingBalance: '1' }), 2027), 2027);
+    expect(outOfDate(otherSettings, settings(), 2027)).toEqual({ label: 'out of date', hint: 'Run it again for current results.' });
   });
 });
