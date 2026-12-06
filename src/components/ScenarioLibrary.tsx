@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react';
-import { Badge, Button, Card, Dropdown, Form } from 'react-bootstrap';
+import { Badge, Button, ButtonGroup, Card, Dropdown, Form } from 'react-bootstrap';
 import {
   NO_VALUE,
   ScenarioGroup,
@@ -12,14 +12,12 @@ import {
   matchesFilters,
 } from '../scenarioTags';
 import { TagChips } from './TagEditor';
+import CompareGrid, { GridScenario } from './CompareGrid';
 
-type LibraryScenario = {
-  id: string;
-  name: string;
-  tags?: ScenarioTags;
-  /** Its last run's results in a few words, and whether they still match its settings. */
-  result?: { text: string; current: boolean };
-};
+type LibraryScenario = { id: string; name: string; tags?: ScenarioTags };
+
+/** A scenario's last run's results: in a few words for its row, and as the grid shows them. */
+export type LibraryResult = NonNullable<GridScenario['result']> & { text: string };
 
 /** A filter chip: pick any number of values; none picked means any. */
 const FilterChip = ({ label, values, picked, onChange }: {
@@ -63,8 +61,10 @@ const FilterChip = ({ label, values, picked, onChange }: {
  * dimensions. There are no folders: the grouping is picked per view and can
  * be flipped, so no dimension has to be the "top level".
  */
-const ScenarioLibrary = ({ scenarios, vocabulary, selectedId, onLoad, onEditTags }: {
+const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, onEditTags }: {
   scenarios: LibraryScenario[];
+  /** A scenario's last run's results, if any, worked out as the library renders. */
+  resultOf: (id: string) => LibraryResult | undefined;
   vocabulary: TagVocabulary;
   selectedId: string | null;
   onLoad: (id: string) => void;
@@ -72,6 +72,7 @@ const ScenarioLibrary = ({ scenarios, vocabulary, selectedId, onLoad, onEditTags
 }) => {
   const [filters, setFilters] = useState<TagFilters>(emptyFilters());
   const [groupBy, setGroupBy] = useState<[string, string]>(['', '']);
+  const [view, setView] = useState<'list' | 'compare'>('list');
 
   const dimensionNames = vocabulary.dimensions.map((d) => d.name);
   const hasNoValue = (dimension: string) => scenarios.some((s) => !s.tags?.dimensions[dimension]);
@@ -94,7 +95,9 @@ const ScenarioLibrary = ({ scenarios, vocabulary, selectedId, onLoad, onEditTags
 
   const shown = scenarios.filter((s) => matchesFilters(s.tags, activeFilters));
 
-  const row = (scenario: LibraryScenario) => (
+  const row = (scenario: LibraryScenario) => {
+    const result = resultOf(scenario.id);
+    return (
     <div
       key={scenario.id}
       className="d-flex flex-wrap align-items-center gap-2 border rounded bg-white px-2 py-2 mt-2"
@@ -108,13 +111,16 @@ const ScenarioLibrary = ({ scenarios, vocabulary, selectedId, onLoad, onEditTags
         <div className="mt-1"><TagChips tags={scenario.tags} /></div>
       </div>
       <div className="small text-nowrap" aria-label={`Results of ${scenario.name}`}>
-        {scenario.result ? (
+        {result ? (
           <>
-            <span className={scenario.result.current ? '' : 'text-muted'}>{scenario.result.text}</span>
-            {!scenario.result.current && (
-              <Badge bg="warning-subtle" text="warning-emphasis" className="ms-1 fw-normal" title="From an earlier year or an older version of the calculation. Run it again for current results.">
-                out of date
-              </Badge>
+            <span className={result.outOfDate ? 'text-muted' : ''}>{result.text}</span>
+            {result.outOfDate && (
+              <>
+                <Badge bg="warning-subtle" text="warning-emphasis" className="ms-1 fw-normal" title={result.outOfDate.hint}>
+                  {result.outOfDate.label}
+                </Badge>
+                <div className="text-muted">{result.outOfDate.hint}</div>
+              </>
             )}
           </>
         ) : (
@@ -124,7 +130,8 @@ const ScenarioLibrary = ({ scenarios, vocabulary, selectedId, onLoad, onEditTags
       <Button size="sm" variant="outline-primary" onClick={() => onLoad(scenario.id)}>Load</Button>
       <Button size="sm" variant="link" onClick={() => onEditTags(scenario.id)}>Edit tags</Button>
     </div>
-  );
+    );
+  };
 
   const renderGroups = (groups: Array<ScenarioGroup<LibraryScenario>>, depth: number) =>
     groups.map((group) => {
@@ -166,7 +173,15 @@ const ScenarioLibrary = ({ scenarios, vocabulary, selectedId, onLoad, onEditTags
         {filtersInUse(activeFilters) && (
           <Button size="sm" variant="link" onClick={() => setFilters(emptyFilters())}>Clear filters</Button>
         )}
-        <span className="ms-md-auto d-flex flex-wrap align-items-center gap-2">
+        <ButtonGroup size="sm" className="ms-md-auto" aria-label="Library view">
+          <Button variant={view === 'list' ? 'primary' : 'outline-primary'} aria-pressed={view === 'list'} onClick={() => setView('list')}>
+            List
+          </Button>
+          <Button variant={view === 'compare' ? 'primary' : 'outline-primary'} aria-pressed={view === 'compare'} onClick={() => setView('compare')}>
+            Compare
+          </Button>
+        </ButtonGroup>
+        {view === 'list' && <span className="d-flex flex-wrap align-items-center gap-2">
           <Form.Label htmlFor="library_group_1" className="small text-muted mb-0">Group by</Form.Label>
           <Form.Select
             id="library_group_1"
@@ -198,7 +213,7 @@ const ScenarioLibrary = ({ scenarios, vocabulary, selectedId, onLoad, onEditTags
           >
             Flip order
           </Button>
-        </span>
+        </span>}
       </Card.Header>
       <Card.Body className="pt-2">
         {scenarios.length === 0 ? (
@@ -212,10 +227,19 @@ const ScenarioLibrary = ({ scenarios, vocabulary, selectedId, onLoad, onEditTags
           </div>
         ) : (
           <>
-            <div className="small text-muted">Showing {shown.length} of {scenarios.length} scenarios</div>
-            {levels.length === 0
-              ? shown.map(row)
-              : <Fragment>{renderGroups(groupByDimensions(shown, levels), 0)}</Fragment>}
+            <div className="small text-muted mb-1">Showing {shown.length} of {scenarios.length} scenarios</div>
+            {view === 'compare' ? (
+              <CompareGrid
+                scenarios={shown.map((s) => ({ ...s, result: resultOf(s.id) }))}
+                vocabulary={vocabulary}
+                filters={activeFilters}
+                onLoad={onLoad}
+              />
+            ) : levels.length === 0 ? (
+              shown.map(row)
+            ) : (
+              <Fragment>{renderGroups(groupByDimensions(shown, levels), 0)}</Fragment>
+            )}
           </>
         )}
       </Card.Body>

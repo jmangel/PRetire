@@ -1,4 +1,4 @@
-import { ChangeEvent, Dispatch, SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, Dispatch, SetStateAction, useEffect, useRef, useState } from 'react';
 import { Button, Card, Col, Form, InputGroup, Nav, Row } from 'react-bootstrap';
 import { FetcherWithComponents } from 'react-router-dom';
 import HasManyRows from './HasManyRows';
@@ -30,7 +30,7 @@ import ScenarioLibrary from './ScenarioLibrary';
 import { describeDifferences } from '../settingsDifferences';
 import { scenariosFromBackup } from '../savedScenarios';
 import { downloadJson, useSavedScenarios } from './useSavedScenarios';
-import { describeSummary, isSummaryCurrent } from '../resultSummary';
+import { describeSummary, describeSummaryShort, outOfDate } from '../resultSummary';
 import { useLastRun } from './useLastRun';
 
 const NUM_SETTINGS_TABS = 4;
@@ -615,22 +615,19 @@ const MonteCarloForm = ({
     summaryFor: lastRun.summaryFor,
   });
 
-  // Read on every render, so a tab left open over New Year marks last
-  // year's results as out of date.
-  const startYear = simulationStartYear();
-  const libraryScenarios = useMemo(
-    () =>
-      savedScenarios.scenarios.map((scenario) => ({
-        ...scenario,
-        result: scenario.summary
-          ? {
-              text: describeSummary(scenario.summary),
-              current: isSummaryCurrent(scenario.summary, scenario.settings, startYear),
-            }
-          : undefined,
-      })),
-    [savedScenarios.scenarios, startYear]
-  );
+  // The library asks for each scenario's results as it renders, and the year
+  // is read then: a tab left open over New Year marks last year's results as
+  // out of date at its next render, even one of the library alone.
+  const resultOf = (id: string) => {
+    const scenario = savedScenarios.scenarios.find((candidate) => candidate.id === id);
+    if (!scenario?.summary) return undefined;
+    return {
+      text: describeSummary(scenario.summary),
+      short: describeSummaryShort(scenario.summary),
+      successRate: scenario.summary.successRate,
+      outOfDate: outOfDate(scenario.summary, scenario.settings, simulationStartYear()),
+    };
+  };
 
   const handleImportClick = () => {
     setImportError(null);
@@ -704,7 +701,8 @@ const MonteCarloForm = ({
       {savedScenarios.libraryOpen && (
         <div id="scenario_library">
           <ScenarioLibrary
-            scenarios={libraryScenarios}
+            scenarios={savedScenarios.scenarios}
+            resultOf={resultOf}
             vocabulary={savedScenarios.vocabulary}
             selectedId={savedScenarios.selectedId}
             onLoad={savedScenarios.select}

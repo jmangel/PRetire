@@ -32,6 +32,11 @@ export type ResultSummary = {
   confidence: number;
   /** The settings and calculation the run used; see settingsFingerprint. */
   fingerprint: string;
+  /**
+   * The run's first simulated year, so an out-of-date summary can say when
+   * it ran. Missing on summaries saved before this was kept.
+   */
+  startYear?: number;
 };
 
 /** JSON with object keys sorted at every level, so key order never matters. */
@@ -96,6 +101,12 @@ export const fnv1a64 = (text: string): string => {
 export const settingsFingerprint = (settings: SavedSettings, startYear = simulationStartYear()): string =>
   `${RESULTS_VERSION}:${startYear}:${fnv1a64(canonicalJson(migrateSettings(settings)))}`;
 
+/** The calculation version and first simulated year a fingerprint was made with. */
+export const parseFingerprint = (fingerprint: string): { version: number; startYear: number } => {
+  const [version, startYear] = fingerprint.split(':');
+  return { version: Number(version), startYear: Number(startYear) };
+};
+
 /** Whether a summary still describes these settings, run by today's calculation in this year. */
 export const isSummaryCurrent = (summary: ResultSummary, settings: SavedSettings, startYear = simulationStartYear()) =>
   summary.fingerprint === settingsFingerprint(settings, startYear);
@@ -121,6 +132,7 @@ export const summarizeRun = (response: MonteCarloResponse, settings: SavedSettin
   const fingerprint = settingsFingerprint(settings, response.startYear);
   // Read as the run reads it.
   const confidence = parseConfidence(migrateSettings(settings).retirement.confidence);
+  const stamp = { confidence, fingerprint, startYear: response.startYear };
   if (response.mode === 'ready' && response.readyLine) {
     const ready = summarizeReadyYears(
       readyOutcomes(response.readyLine, readyLineAt(response.readyLine, confidence / 100))
@@ -129,22 +141,21 @@ export const summarizeRun = (response: MonteCarloResponse, settings: SavedSettin
       mode: 'ready',
       successRate: ready.successRate,
       ...(ready.median !== undefined ? { medianReadyYear: ready.median } : {}),
-      confidence,
-      fingerprint,
+      ...stamp,
     };
   }
   const successes = response.results.filter(moneyLasts).length;
   const successRate = response.results.length === 0 ? 0 : successes / response.results.length;
   // Runs as a fixed date before the plan starts, but has no retirement year.
   if (migrateSettings(settings).retirement.mode === 'retired') {
-    return { mode: 'ready', successRate, alreadyRetired: true, confidence, fingerprint };
+    return { mode: 'ready', successRate, alreadyRetired: true, ...stamp };
   }
   if (response.mode === 'ready') {
     // No ready line with years left to retire in means there's no work
     // income left. With none left (the end year is next year at the
     // latest), no future is ready before the end year.
     const yearsLeft = response.endYear > response.startYear;
-    return { mode: 'ready', successRate, ...(yearsLeft ? { alreadyRetired: true } : {}), confidence, fingerprint };
+    return { mode: 'ready', successRate, ...(yearsLeft ? { alreadyRetired: true } : {}), ...stamp };
   }
   const date = migrateSettings(settings).retirement.date;
   const year = date ? new Date(date).getUTCFullYear() : NaN;
@@ -152,8 +163,7 @@ export const summarizeRun = (response: MonteCarloResponse, settings: SavedSettin
     mode: 'date',
     successRate,
     ...(Number.isFinite(year) ? { plannedRetirementYear: year } : {}),
-    confidence,
-    fingerprint,
+    ...stamp,
   };
 };
 
@@ -167,7 +177,7 @@ export const cleanSummary = (value: unknown): ResultSummary | undefined => {
     typeof v.successRate !== 'number' || !(v.successRate >= 0 && v.successRate <= 1) ||
     typeof v.confidence !== 'number' ||
     typeof v.fingerprint !== 'string' ||
-    !isYear(v.medianReadyYear) || !isYear(v.plannedRetirementYear) ||
+    !isYear(v.medianReadyYear) || !isYear(v.plannedRetirementYear) || !isYear(v.startYear) ||
     (v.alreadyRetired !== undefined && v.alreadyRetired !== true)
   ) {
     return undefined;
@@ -180,6 +190,7 @@ export const cleanSummary = (value: unknown): ResultSummary | undefined => {
     ...(v.plannedRetirementYear !== undefined ? { plannedRetirementYear: v.plannedRetirementYear as number } : {}),
     confidence: v.confidence,
     fingerprint: v.fingerprint,
+    ...(v.startYear !== undefined ? { startYear: v.startYear as number } : {}),
   };
 };
 
@@ -202,4 +213,43 @@ export const describeSummary = (summary: ResultSummary): string => {
   }
   if (summary.alreadyRetired) return `${rate} · already retired`;
   return summary.medianReadyYear !== undefined ? `${rate} · ready ${summary.medianReadyYear}` : `${rate} · never ready`;
+};
+
+/** e.g. "89% · 2040", "89% · never", "89% · retired", "89% · retire 2045": short, for a grid cell. */
+export const describeSummaryShort = (summary: ResultSummary): string => {
+  const rate = `${wholePercent(summary.successRate)}%`;
+  if (summary.mode === 'date') {
+    return summary.plannedRetirementYear !== undefined ? `${rate} · retire ${summary.plannedRetirementYear}` : rate;
+  }
+  if (summary.alreadyRetired) return `${rate} · retired`;
+  return summary.medianReadyYear !== undefined ? `${rate} · ${summary.medianReadyYear}` : `${rate} · never`;
+};
+
+/** Why a summary is out of date, in a few words, and what to do about it. */
+export type OutOfDate = { label: string; hint: string };
+
+/**
+ * Why a summary no longer matches its scenario, or undefined if it does.
+ * Each January every summary goes out of date, since the simulation starts a
+ * year later: those say when they ran, and that the starting balance likely
+ * needs updating too.
+ */
+export const outOfDate = (
+  summary: ResultSummary,
+  settings: SavedSettings,
+  startYear = simulationStartYear()
+): OutOfDate | undefined => {
+  if (isSummaryCurrent(summary, settings, startYear)) return undefined;
+  // Summaries saved before startYear was kept have only the fingerprint to
+  // say which year they ran for.
+  const ran = parseFingerprint(summary.fingerprint);
+  if (ran.version !== RESULTS_VERSION) {
+    return { label: 'out of date', hint: 'The calculation changed since this ran. Run it again.' };
+  }
+  const ranFor = summary.startYear ?? ran.startYear;
+  if (ranFor < startYear) {
+    // The simulation starts the year after the run, so it ran the year before.
+    return { label: `From ${ranFor - 1}`, hint: 'Update the starting balance, then run it again.' };
+  }
+  return { label: 'out of date', hint: 'Run it again for current results.' };
 };

@@ -1,0 +1,252 @@
+import { useState } from 'react';
+import { Badge, Button, Form } from 'react-bootstrap';
+import { NO_VALUE, ScenarioTags, TagFilters, TagVocabulary, valueOf } from '../scenarioTags';
+import { wholePercent } from '../resultSummary';
+
+/** A scenario as the grid shows it. */
+export type GridScenario = {
+  id: string;
+  name: string;
+  tags?: ScenarioTags;
+  /** Its last run's results, if it has any. */
+  result?: {
+    /** e.g. "89% · 2040". */
+    short: string;
+    successRate: number;
+    /** Why the results are out of date, if they are. */
+    outOfDate?: { label: string; hint: string };
+  };
+};
+
+// Shading by success rate, light to dark, as whole percentages.
+const SHADES = [
+  { from: 0, label: 'under 78%', background: '#e7f0fe', color: '#0a2a5c', dark: false },
+  { from: 78, label: '78–83%', background: '#c5dafc', color: '#0a2a5c', dark: false },
+  { from: 84, label: '84–89%', background: '#8fb8f8', color: '#0a2a5c', dark: false },
+  { from: 90, label: '90–94%', background: '#3d7fe6', color: '#ffffff', dark: true },
+  { from: 95, label: '95%+', background: '#0b4fc4', color: '#ffffff', dark: true },
+];
+const shadeFor = (rate: number) => {
+  const percent = wholePercent(rate);
+  return [...SHADES].reverse().find((shade) => percent >= shade.from)!;
+};
+
+/**
+ * Saved scenarios compared at a glance: one dimension down the side, another
+ * across the top. The library's filters pin the rest. Each cell shows the
+ * results stored with its scenarios, so nothing runs until asked: a scenario
+ * without current results offers Run, which loads and runs it.
+ */
+const CompareGrid = ({ scenarios, vocabulary, filters, onLoad }: {
+  /** The scenarios the library's filters let through. */
+  scenarios: GridScenario[];
+  vocabulary: TagVocabulary;
+  filters: TagFilters;
+  /** Loads a scenario into the form and runs it. */
+  onLoad: (id: string) => void;
+}) => {
+  const names = vocabulary.dimensions.map((d) => d.name);
+  // What the user picked; undefined until they do. Columns can be '' for none.
+  const [picked, setPicked] = useState<{ rows?: string; columns?: string }>({});
+  // The cell whose list of scenarios is open, by its place in the grid.
+  const [openCell, setOpenCell] = useState<string | null>(null);
+  // Until picked, and when a picked dimension goes away, use the first ones.
+  const rows = picked.rows !== undefined && names.includes(picked.rows) ? picked.rows : names[0] ?? '';
+  const columnChoices = names.filter((name) => name !== rows);
+  const columns =
+    picked.columns === '' ? '' : picked.columns !== undefined && columnChoices.includes(picked.columns) ? picked.columns : columnChoices[0] ?? '';
+
+  if (!rows) {
+    return (
+      <div className="text-muted">
+        Tag scenarios with a dimension, like "Household: Married", to compare them here.
+      </div>
+    );
+  }
+
+  // A dimension's values in tag order, narrowed to the ones its filter picks,
+  // with "(none)" last when a scenario shown has no value for it.
+  const axis = (dimension: string) => {
+    const pickedValues = filters.dimensions[dimension] ?? [];
+    const values = (vocabulary.dimensions.find((d) => d.name === dimension)?.values ?? []).filter(
+      (value) => pickedValues.length === 0 || pickedValues.includes(value)
+    );
+    return scenarios.some((s) => valueOf(s.tags, dimension) === NO_VALUE) ? [...values, NO_VALUE] : values;
+  };
+  const rowValues = axis(rows);
+  const columnValues = columns ? axis(columns) : [''];
+
+  const cell = (rowValue: string, columnValue: string) => {
+    const place = columns ? `${rows} ${rowValue}, ${columns} ${columnValue}` : `${rows} ${rowValue}`;
+    const members = scenarios.filter(
+      (s) => valueOf(s.tags, rows) === rowValue && (!columns || valueOf(s.tags, columns) === columnValue)
+    );
+    if (members.length === 0) {
+      return (
+        <td key={columnValue} aria-label={place} className="text-center text-muted rounded" style={{ border: '1px dashed #adb5bd' }}>
+          —
+        </td>
+      );
+    }
+    const withResults = members
+      .filter((s) => s.result)
+      .sort((a, b) => b.result!.successRate - a.result!.successRate);
+    const best = withResults[0];
+    const anyOutOfDate = members.some((s) => s.result?.outOfDate);
+    const notRun = members.length - withResults.length;
+    const shade = best ? shadeFor(best.result!.successRate) : undefined;
+    const needsRun = (s: GridScenario) => !s.result || !!s.result.outOfDate;
+
+    let main: string;
+    let detail: string | undefined;
+    if (members.length === 1) {
+      main = best ? best.result!.short : 'Not run';
+    } else if (best) {
+      const low = wholePercent(withResults[withResults.length - 1].result!.successRate);
+      const high = wholePercent(best.result!.successRate);
+      main = `best ${best.result!.short}`;
+      detail = [
+        `${members.length} scenarios`,
+        low !== high ? `${low}–${high}%` : undefined,
+        notRun > 0 ? `${notRun} not run` : undefined,
+      ].filter(Boolean).join(' · ');
+    } else {
+      main = 'Not run';
+      detail = `${members.length} scenarios`;
+    }
+
+    const single = members.length === 1 ? members[0] : undefined;
+    const outOfDate = single?.result?.outOfDate;
+    return (
+      <td
+        key={columnValue}
+        aria-label={place}
+        className="text-center rounded p-2"
+        style={shade ? { background: shade.background, color: shade.color } : { background: '#f8f9fa', border: '1px solid #dee2e6' }}
+        title={members.map((s) => `${s.name}: ${s.result ? s.result.short : 'not run'}${s.result?.outOfDate ? ` (${s.result.outOfDate.label})` : ''}`).join('\n')}
+      >
+        <div className="fw-semibold" style={single && !single.result ? { fontWeight: 400 } : undefined}>{main}</div>
+        {detail && <div className="small">{detail}</div>}
+        {single && <div className="small text-truncate" style={{ maxWidth: '14rem', margin: '0 auto' }}>{single.name}</div>}
+        {anyOutOfDate && (
+          <Badge bg="warning" text="dark" className="fw-normal mt-1" title={outOfDate?.hint ?? 'Some of these results are out of date. Run them again.'}>
+            {outOfDate ? outOfDate.label : 'some out of date'}
+          </Badge>
+        )}
+        <div className="mt-1">
+          {single ? (
+            <Button
+              size="sm"
+              variant={needsRun(single) ? (shade?.dark ? 'light' : 'primary') : shade?.dark ? 'outline-light' : 'outline-primary'}
+              onClick={() => onLoad(single.id)}
+              aria-label={`${needsRun(single) ? 'Run' : 'Load'} ${single.name}`}
+            >
+              {needsRun(single) ? 'Run' : 'Load'}
+            </Button>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                variant={shade?.dark ? 'light' : 'outline-primary'}
+                aria-expanded={openCell === place}
+                aria-label={`Scenarios in ${place}`}
+                onClick={() => setOpenCell(openCell === place ? null : place)}
+              >
+                {openCell === place ? 'Hide' : 'Scenarios'}
+              </Button>
+              {/* A list in the cell rather than a popup, which the grid's scrolling box would clip. */}
+              {openCell === place && (
+                <div className="d-flex flex-column gap-1 mt-2 text-start">
+                  {members.map((s) => (
+                    <div key={s.id} className="d-flex flex-wrap align-items-center gap-2 bg-white text-body rounded px-2 py-1 small">
+                      <span className="flex-grow-1">
+                        {s.name}
+                        <span className="text-muted ms-1">
+                          {s.result ? s.result.short : 'not run'}
+                          {s.result?.outOfDate ? ` · ${s.result.outOfDate.label}` : ''}
+                        </span>
+                      </span>
+                      <Button
+                        size="sm"
+                        variant={needsRun(s) ? 'primary' : 'outline-primary'}
+                        className="py-0"
+                        onClick={() => onLoad(s.id)}
+                        aria-label={`${needsRun(s) ? 'Run' : 'Load'} ${s.name}`}
+                      >
+                        {needsRun(s) ? 'Run' : 'Load'}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </td>
+    );
+  };
+
+  return (
+    <div>
+      <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <Form.Label htmlFor="compare_rows" className="small text-muted mb-0">Rows</Form.Label>
+        <Form.Select
+          id="compare_rows"
+          size="sm"
+          style={{ width: 'auto' }}
+          value={rows}
+          // Picking the columns' dimension for rows swaps the two.
+          onChange={(event) => setPicked({ rows: event.target.value, columns: event.target.value === columns ? rows : columns })}
+        >
+          {names.map((name) => <option key={name}>{name}</option>)}
+        </Form.Select>
+        <Form.Label htmlFor="compare_columns" className="small text-muted mb-0">Columns</Form.Label>
+        <Form.Select
+          id="compare_columns"
+          size="sm"
+          style={{ width: 'auto' }}
+          value={columns}
+          onChange={(event) => setPicked({ rows, columns: event.target.value })}
+        >
+          <option value="">Nothing</option>
+          {columnChoices.map((name) => <option key={name}>{name}</option>)}
+        </Form.Select>
+        <Button size="sm" variant="outline-secondary" disabled={!columns} onClick={() => setPicked({ rows: columns, columns: rows })}>
+          Swap
+        </Button>
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="w-100" style={{ borderCollapse: 'separate', borderSpacing: '4px', minWidth: columns ? `${8 + columnValues.length * 9}rem` : undefined }} aria-label="Compare grid">
+          <thead>
+            <tr>
+              <th className="small text-muted fw-normal">{rows}{columns ? ` ↓ / ${columns} →` : ''}</th>
+              {columnValues.map((value) => (
+                <th key={value} scope="col" className="text-center small">{columns ? value : 'Results'}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rowValues.map((rowValue) => (
+              <tr key={rowValue}>
+                <th scope="row" className="small">{rowValue}</th>
+                {columnValues.map((columnValue) => cell(rowValue, columnValue))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="d-flex flex-wrap align-items-center gap-3 small mt-2" aria-label="Shading">
+        <span className="text-muted">Shaded by success rate:</span>
+        {SHADES.map((shade) => (
+          <span key={shade.label} className="d-inline-flex align-items-center gap-1">
+            <span style={{ display: 'inline-block', width: 14, height: 14, borderRadius: 3, background: shade.background, border: '1px solid #dee2e6' }} />
+            {shade.label}
+          </span>
+        ))}
+        <span className="text-muted">The best result in each cell sets its shade.</span>
+      </div>
+    </div>
+  );
+};
+
+export default CompareGrid;
