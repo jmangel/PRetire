@@ -1,6 +1,6 @@
 import { Form } from 'react-bootstrap';
-import { ReadyYearSummary, notReadyBreakdown } from '../calculators/ReadyLine';
-import { MAX_CONFIDENCE, MIN_CONFIDENCE, RetirementMode } from '../calculators/MonteCarlo';
+import { ForcedCause, ReadyYearSummary, notReadyBreakdown } from '../calculators/ReadyLine';
+import { MAX_CONFIDENCE, MIN_CONFIDENCE, SimulationMode } from '../calculators/MonteCarlo';
 
 export const formatPlannedDate = (date: Date) =>
   date.toLocaleDateString('en-US', {
@@ -12,6 +12,12 @@ export const formatPlannedDate = (date: Date) =>
 
 const percent = (share: number) => Math.round(share * 100);
 
+/** When futures that aren't ready are forced to retire, by its cause. */
+const forcedWhen = (workEndYear: number | undefined, cause: ForcedCause) =>
+  cause === 'noLaterThan'
+    ? `by your "No later than" date in ${workEndYear}`
+    : `when your work income ends in ${workEndYear}`;
+
 type SentenceSummary = Pick<ReadyYearSummary, 'p25' | 'median' | 'p75' | 'p90' | 'neverReady'> &
   Partial<Pick<ReadyYearSummary, 'forcedOut' | 'ranOutWhileWorking' | 'notReadyByEnd'>>;
 
@@ -19,14 +25,15 @@ type SentenceSummary = Pick<ReadyYearSummary, 'p25' | 'median' | 'p75' | 'p90' |
 export const readySentences = (
   summary: SentenceSummary,
   endYear: number,
-  workEndYear?: number
+  workEndYear?: number,
+  cause: ForcedCause = 'workIncomeEnded'
 ): { typical?: number; text: string[] } => {
   const { p25, median, p75, p90 } = summary;
   // notReadyByEnd: not ready for any other reason, still short of the line at
   // the end year.
   const { forced, ranOutWhileWorking, notReadyByEnd } = notReadyBreakdown(summary, workEndYear);
   const forcedSentence = (share: string) =>
-    `${share} of these futures haven't reached the ready line when your work income ends in ${workEndYear}, so they stop working then without being ready.`;
+    `${share} of these futures haven't reached the ready line ${forcedWhen(workEndYear, cause)}, so they stop working then without being ready.`;
   const ranOutSentence = (share: string) =>
     `${share} of these futures run out of money while still working, so they never reach the ready line.`;
 
@@ -35,7 +42,9 @@ export const readySentences = (
     if (forced > 0.5) {
       text.push(
         forcedSentence('Most'),
-        'Try a lower success rate, lower expenses, or a later end date for your work income.'
+        cause === 'noLaterThan'
+          ? 'Try a lower success rate, lower expenses, or a later "No later than" date.'
+          : 'Try a lower success rate, lower expenses, or a later end date for your work income.'
       );
     } else if (ranOutWhileWorking > 0.5) {
       text.push(ranOutSentence('Most'), 'Try lower expenses or more work income.');
@@ -104,12 +113,17 @@ export const successSentences = (summary: ReadyYearSummary, workEndYear?: number
 };
 
 /** The results' headline in "retire when ready" plans. */
-export const readyHeadline = (summary: ReadyYearSummary, endYear: number, workEndYear?: number) => {
+export const readyHeadline = (
+  summary: ReadyYearSummary,
+  endYear: number,
+  workEndYear?: number,
+  cause: ForcedCause = 'workIncomeEnded'
+) => {
   if (summary.median !== undefined) {
     return `You'd typically be ready to retire by the end of ${summary.median}`;
   }
   if (summary.forcedOut > 0.5 && workEndYear !== undefined) {
-    return `Most futures haven't reached the ready line when your work income ends in ${workEndYear}`;
+    return `Most futures haven't reached the ready line ${forcedWhen(workEndYear, cause)}`;
   }
   if (summary.ranOutWhileWorking > 0.5) {
     return 'Most futures run out of money while still working';
@@ -118,11 +132,13 @@ export const readyHeadline = (summary: ReadyYearSummary, endYear: number, workEn
 };
 
 type Props = {
-  mode: RetirementMode;
+  mode: SimulationMode;
   summary: ReadyYearSummary;
   endYear: number;
-  /** When work income runs out on its own end dates, if it does. */
+  /** When futures that aren't ready are forced to retire, if they are. */
   workEndYear?: number;
+  /** Why they're forced to retire then. */
+  forcedCause?: ForcedCause;
   plannedRetirement?: Date;
   confidence: number;
   setConfidence: (confidence: number) => void;
@@ -135,12 +151,13 @@ const ReadyLineSummary = ({
   summary,
   endYear,
   workEndYear,
+  forcedCause,
   plannedRetirement,
   confidence,
   setConfidence,
   chartWaitsForSlider = false,
 }: Props) => {
-  const { typical, text } = readySentences(summary, endYear, workEndYear);
+  const { typical, text } = readySentences(summary, endYear, workEndYear, forcedCause);
 
   return (
     <div className="mb-3">

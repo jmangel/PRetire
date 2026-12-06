@@ -41,6 +41,17 @@ describe('readySentences', () => {
     ]);
   });
 
+  test('names a "No later than" date when it forces futures to retire', () => {
+    expect(
+      readySentences({ ...summary, p90: undefined, neverReady: 0.15, forcedOut: 0.15 }, 2100, 2045, 'noLaterThan').text
+    ).toContain(
+      'About 15% of these futures haven\'t reached the ready line by your "No later than" date in 2045, so they stop working then without being ready.'
+    );
+    expect(readySentences({ neverReady: 0.97, forcedOut: 0.97 }, 2100, 2040, 'noLaterThan').text[1]).toBe(
+      'Try a lower success rate, lower expenses, or a later "No later than" date.'
+    );
+  });
+
   test('says how many futures run out of money while still working', () => {
     expect(
       readySentences({ ...summary, p90: undefined, neverReady: 0.12, ranOutWhileWorking: 0.12 }, 2100).text
@@ -107,6 +118,9 @@ describe('readyHeadline', () => {
   test('says when most futures are never ready, and why', () => {
     expect(readyHeadline({ ...summary, median: undefined, neverReady: 0.6 }, 2100)).toBe(
       "Most futures aren't ready to retire before 2100"
+    );
+    expect(readyHeadline({ ...summary, median: undefined, neverReady: 0.6, forcedOut: 0.6 }, 2100, 2045, 'noLaterThan')).toBe(
+      'Most futures haven\'t reached the ready line by your "No later than" date in 2045'
     );
     expect(readyHeadline({ ...summary, median: undefined, neverReady: 0.6, forcedOut: 0.6 }, 2100, 2045)).toBe(
       "Most futures haven't reached the ready line when your work income ends in 2045"

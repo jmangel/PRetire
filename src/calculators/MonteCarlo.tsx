@@ -1,5 +1,5 @@
 import { AssetClass, Inflation, Job, LifeEvent, MonteCarloResult } from "./PlanInputs";
-import { averageMarkets, buildCalendar, drawMarkets, simulateFutures } from "./Futures";
+import { averageMarkets, buildCalendar, drawMarkets, endingBy, simulateFutures } from "./Futures";
 import { ReadyLineData, computeReadyLine, readyFutures, readyLineAt } from "./ReadyLine";
 
 /**
@@ -7,11 +7,26 @@ import { ReadyLineData, computeReadyLine, readyFutures, readyLineAt } from "./Re
  * - 'ready': each simulated future retires once its balance reaches the ready
  *   line at the chosen confidence (the default).
  * - 'date': every future retires on a fixed date.
+ * - 'retired': already retired when the plan starts.
  */
-export type RetirementMode = 'ready' | 'date';
+export type RetirementMode = 'ready' | 'date' | 'retired';
+
+/**
+ * How the futures are simulated. Already retired is simulated as a fixed
+ * date before the plan starts (see parsePlanInputs).
+ */
+export type SimulationMode = Exclude<RetirementMode, 'retired'>;
 
 export const parseRetirementMode = (value?: unknown): RetirementMode =>
-  value === 'date' ? 'date' : 'ready';
+  value === 'date' || value === 'retired' ? value : 'ready';
+
+/**
+ * The retirement date of a plan that has already retired: the last day
+ * before the first simulated year. Not the first day of that year: life
+ * events at Retirement would then happen in it, but they happened before
+ * the plan starts.
+ */
+export const alreadyRetiredDate = (startYear: number) => new Date(Date.UTC(startYear - 1, 11, 31));
 
 export const DEFAULT_CONFIDENCE = 90;
 export const MIN_CONFIDENCE = 50;
@@ -25,7 +40,7 @@ export const parseConfidence = (value?: unknown): number => {
 };
 
 export type MonteCarloResponse = {
-  mode: RetirementMode;
+  mode: SimulationMode;
   /** The confidence (a percentage) the plan was run with. */
   confidence: number;
   /**
@@ -54,16 +69,30 @@ export const parsePlanInputs = (formData: FormData): PlanInputs => {
   const startYear = new Date().getFullYear() + 1;
 
   const confidence = parseConfidence(formData.get('retirement[confidence]') ?? DEFAULT_CONFIDENCE);
+  const retirementMode = parseRetirementMode(formData.get('retirement[mode]'));
   const retirementDateValue = String(formData.get('retirement[date]') ?? '');
   const plannedRetirement =
-    parseRetirementMode(formData.get('retirement[mode]')) === 'date' && retirementDateValue.length > 0
-      ? new Date(retirementDateValue)
-      : undefined;
+    retirementMode === 'retired'
+      ? alreadyRetiredDate(startYear)
+      : retirementMode === 'date' && retirementDateValue.length > 0
+        ? new Date(retirementDateValue)
+        : undefined;
   // The form needs a date to run a fixed-date plan. Without one, retire when
   // ready rather than letting work income run to the end year.
-  const mode: RetirementMode = plannedRetirement ? 'date' : 'ready';
+  const mode: SimulationMode = plannedRetirement ? 'date' : 'ready';
 
-  const jobs = parseJobs(formData);
+  // "No later than" is only for plans that retire when ready. It ends all
+  // income that stops at retirement by that date, as if each row also had
+  // "or on this date if sooner". Moving only the forced retirement date
+  // wouldn't do: a forced retirement doesn't stop work income, so futures
+  // forced out by this date would keep their salary.
+  const noLaterThanValue = String(formData.get('retirement[noLaterThan]') ?? '');
+  const noLaterThan =
+    retirementMode === 'ready' && noLaterThanValue.length > 0 ? new Date(noLaterThanValue) : undefined;
+
+  const jobs = parseJobs(formData).map((job) =>
+    noLaterThan && job.atRetirement === 'stops' ? endingBy(job, noLaterThan) : job
+  );
   const lifeEvents = parseLifeEvents(formData);
   const assetClasses = zipFormDataArrays(formData, [
     {
@@ -102,7 +131,7 @@ export const parsePlanInputs = (formData: FormData): PlanInputs => {
 
   return {
     startingBalance, monthlyExpenses, jobs, lifeEvents, assetClasses, inflation,
-    startYear, endYear, mode, confidence, plannedRetirement,
+    startYear, endYear, mode, confidence, plannedRetirement, noLaterThan,
   };
 };
 
@@ -118,11 +147,16 @@ type PlanInputs = {
   inflation: Inflation;
   startYear: number;
   endYear: number;
-  mode: RetirementMode;
+  mode: SimulationMode;
   /** A percentage. */
   confidence: number;
   /** The fixed retirement date, in 'date' mode. */
   plannedRetirement?: Date;
+  /**
+   * The "No later than" date, in 'ready' mode. The jobs already end by it;
+   * it's kept to tell why futures were forced to retire.
+   */
+  noLaterThan?: Date;
   futures?: number;
   /** Random sequences for the ready line. */
   sequences?: number;
@@ -130,7 +164,7 @@ type PlanInputs = {
 
 export const simulatePlan = ({
   startingBalance, monthlyExpenses, jobs, lifeEvents, assetClasses, inflation,
-  startYear, endYear, mode, confidence, plannedRetirement, futures = FUTURES, sequences,
+  startYear, endYear, mode, confidence, plannedRetirement, noLaterThan, futures = FUTURES, sequences,
 }: PlanInputs): MonteCarloResponse => {
   const years = Math.max(0, endYear - startYear + 1);
   const markets = drawMarkets(assetClasses, inflation, futures, years);
@@ -148,6 +182,7 @@ export const simulatePlan = ({
     markets,
     averageMarkets: average,
     plannedRetirement,
+    noLaterThan,
     sequences,
   });
 

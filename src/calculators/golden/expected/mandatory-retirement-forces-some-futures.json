@@ -139,6 +139,8 @@
     "endYear": 2090,
     "workEnd": "2045-12-31T00:00:00.000Z",
     "plannedRetirement": null,
+    "noLaterThan": null,
+    "forcedCause": "workIncomeEnded",
     "byConfidence": {
       "50": {
         "line": {

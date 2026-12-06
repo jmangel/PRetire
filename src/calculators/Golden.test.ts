@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { JOB_FIELD_NAMES, MonteCarloResponse, parsePlanInputs, simulatePlan } from './MonteCarlo';
 import { MonteCarloSettings, migrateSettings } from './Settings';
-import { readyLineAt, readyOutcomes, summarizeReadyYears } from './ReadyLine';
+import { forcedCause, readyLineAt, readyOutcomes, summarizeReadyYears } from './ReadyLine';
 import { MonteCarloResult } from './PlanInputs';
 
 /*
@@ -138,6 +138,8 @@ const summarize = (response: MonteCarloResponse) => {
           endYear: readyLine.endYear,
           workEnd: readyLine.workEnd?.toISOString() ?? null,
           plannedRetirement: readyLine.plannedRetirement?.toISOString() ?? null,
+          noLaterThan: readyLine.noLaterThan?.toISOString() ?? null,
+          forcedCause: forcedCause(readyLine) ?? null,
           byConfidence: Object.fromEntries(
             Array.from(new Set([...CONFIDENCES, response.confidence]))
               .sort((a, b) => a - b)

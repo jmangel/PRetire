@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import MonteCarloForm from './MonteCarloForm';
 import MonteCarloResultsCard, { successPercent } from './MonteCarloResultsCard';
 import { AssetClass, Inflation, Job } from '../calculators/PlanInputs';
-import { MonteCarloResponse, RetirementMode, simulatePlan } from '../calculators/MonteCarlo';
+import { MonteCarloResponse, SimulationMode, simulatePlan } from '../calculators/MonteCarlo';
 
 // Recharts' ResponsiveContainer needs ResizeObserver, which jsdom lacks.
 class ResizeObserverStub {
@@ -14,7 +14,7 @@ class ResizeObserverStub {
 (global as any).ResizeObserver = ResizeObserverStub;
 
 const startYear = new Date().getFullYear() + 1;
-const plan = (mode: RetirementMode, endDate = '') => ({
+const plan = (mode: SimulationMode, endDate = '') => ({
   startingBalance: 200000,
   monthlyExpenses: -3000,
   jobs: [
@@ -59,7 +59,7 @@ const CardWithSuccessRate = ({ data }: { data: MonteCarloResponse }) => {
   );
 };
 
-const renderCard = (mode: RetirementMode, endDate?: string) =>
+const renderCard = (mode: SimulationMode, endDate?: string) =>
   render(<CardWithSuccessRate data={simulatePlan(plan(mode, endDate))} />);
 
 describe('MonteCarloResultsCard', () => {

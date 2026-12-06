@@ -6,7 +6,7 @@ import ReadyLineSummary, { readyHeadline } from "./ReadyLineSummary";
 import ReadyYearsChart from "./ReadyYearsChart";
 import { FetcherWithComponents } from "react-router-dom";
 import { MonteCarloResponse } from "../calculators/MonteCarlo";
-import { readyFutures, readyLineAt, readyOutcomes, readyYearHistogram, summarizeReadyYears } from "../calculators/ReadyLine";
+import { forcedCause, readyFutures, readyLineAt, readyOutcomes, readyYearHistogram, summarizeReadyYears } from "../calculators/ReadyLine";
 
 /** How long the slider must be still before a slow chart redraws. */
 export const SLIDER_SETTLE_MS = 300;
@@ -161,6 +161,7 @@ const MonteCarloResultsCard = ({
   if (!response || response.results.length === 0) return null;
 
   const workEndYear = readyLineData?.workEnd?.getUTCFullYear();
+  const cause = readyLineData && forcedCause(readyLineData);
   // With a fixed date, the success rate is for the plan as entered.
   const planResults = response.results;
   const successes = planResults.filter((result) => result.every(({ balance }) => balance >= 0));
@@ -170,7 +171,7 @@ const MonteCarloResultsCard = ({
       <Card.Header>
         <h3 className="my-1">
           {retiresWhenReady && readySummary && readyLineData
-            ? readyHeadline(readySummary, readyLineData.endYear, workEndYear)
+            ? readyHeadline(readySummary, readyLineData.endYear, workEndYear, cause)
             : `Your simulation succeeded ${successes.length}/${planResults.length} times (${successPercent(successes.length, planResults.length)}%)`}
         </h3>
       </Card.Header>
@@ -181,6 +182,7 @@ const MonteCarloResultsCard = ({
             summary={readySummary}
             endYear={readyLineData.endYear}
             workEndYear={workEndYear}
+            forcedCause={cause}
             plannedRetirement={readyLineData.plannedRetirement}
             confidence={confidence}
             setConfidence={setConfidence}
