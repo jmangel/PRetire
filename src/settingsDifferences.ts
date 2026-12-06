@@ -10,9 +10,13 @@ const dollars = (text: string) => {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 // A row someone filled in, as opposed to the blank row the form always shows.
-// Only text counts: a blank row still has an income end or a life event date.
+// Only text counts, including the date of an income end or a life event: a
+// blank row still has an end kind ("Retirement") and a date kind.
 const isFilledIn = (row: Record<string, unknown>) =>
-  Object.values(row).some((value) => typeof value === 'string' && value.trim() !== '' && value.trim() !== '0');
+  Object.values(row).some((value) => {
+    const text = value && typeof value === 'object' ? (value as { date?: unknown }).date : value;
+    return typeof text === 'string' && text.trim() !== '' && text.trim() !== '0';
+  });
 
 /** Compare two lists of rows: by how many there are, then by what's in them. */
 const compareRows = (

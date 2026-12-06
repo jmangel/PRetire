@@ -284,7 +284,7 @@ const MonteCarloForm = ({
   const missingRetirementDate = retirementMode === 'date' && !retirementDate;
   // The simulation starts next year. Retiring before then is the same as
   // already being retired.
-  const planStart = `${new Date().getFullYear() + 1}-01-01`;
+  const planStart = `${simulationStartYear()}-01-01`;
   const retiresBeforePlanStarts = retirementMode === 'date' && retirementDate !== '' && retirementDate < planStart;
   const [hasNoLaterThan, setHasNoLaterThan] = useState(false);
   // Each income's end and each life event's date, by row (see

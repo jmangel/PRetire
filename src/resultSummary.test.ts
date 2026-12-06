@@ -1,7 +1,7 @@
 import { RESULTS_VERSION, SimulationMode, simulatePlan } from './calculators/MonteCarlo';
 import { AssetClass, Inflation, Job } from './calculators/PlanInputs';
 import { readyLineAt, readyOutcomes, summarizeReadyYears } from './calculators/ReadyLine';
-import { MonteCarloSettings, SavedSettings } from './calculators/Settings';
+import { MonteCarloSettings, SavedSettings, migrateSettings } from './calculators/Settings';
 import {
   canonicalJson,
   cleanSummary,
@@ -28,6 +28,21 @@ const settings = ({ retirement, ...overrides }: Overrides = {}): MonteCarloSetti
   asset_classes: [],
   ...overrides,
 });
+
+// A settings file from before version 2: income with an end date and a type,
+// a life event with an "At retirement" switch, and (unless left out, as in
+// files from before it was a setting) retirement without "No later than".
+const version1 = (overrides: Record<string, unknown> = {}): SavedSettings => ({
+  startingBalance: '200000',
+  monthlyExpenses: '-3000',
+  endYear: '2070',
+  retirement: { mode: 'ready', confidence: '90', date: '' },
+  jobs: [{ name: 'Job', postTaxAnnualIncome: '70000', adjustForInflation: true, startDate: '', endDate: '2040-01-01', atRetirement: 'stops' }],
+  life_events: [{ name: 'House', date: '', balanceChange: '-50000', monthlyExpensesChange: '0', atRetirement: true }],
+  inflation: { averageAnnualReturnPercentage: '2.5', standardDeviationPercentage: '1' },
+  asset_classes: [],
+  ...overrides,
+} as unknown as SavedSettings);
 
 describe('fnv1a64', () => {
   test('matches the published FNV-1a 64-bit values', () => {
@@ -66,9 +81,11 @@ describe('settingsFingerprint', () => {
       .not.toBe(settingsFingerprint(settings()));
   });
 
-  test('a file from before retirement was a setting matches the same plan saved today', () => {
-    const old = settings({ retirement: undefined });
-    expect(settingsFingerprint(old)).toBe(settingsFingerprint(settings()));
+  test('a file from before version 2 matches the same plan saved today', () => {
+    expect(settingsFingerprint(version1())).toBe(settingsFingerprint(migrateSettings(version1())));
+    expect(settingsFingerprint(version1({ retirement: undefined })))
+      .toBe(settingsFingerprint(migrateSettings(version1({ retirement: undefined }))));
+    expect(settingsFingerprint(version1())).not.toBe(settingsFingerprint(version1({ startingBalance: '1' })));
   });
 
   test('a summary is current only for the settings it was made from', () => {
@@ -88,7 +105,9 @@ describe('sameRun', () => {
     expect(sameRun(settings(), settings({ retirement: { mode: 'ready', confidence: '75', date: '' } }))).toBe(true);
     expect(sameRun(settings(), settings({ retirement: { mode: 'date', confidence: '90', date: '2040-01-01' } }))).toBe(false);
     expect(sameRun(settings(), settings({ monthlyExpenses: '-3001' }))).toBe(false);
-    expect(sameRun(settings({ retirement: undefined }), settings())).toBe(true);
+    expect(sameRun(version1(), migrateSettings(version1()))).toBe(true);
+    expect(sameRun(version1({ retirement: undefined }), migrateSettings(version1({ retirement: undefined })))).toBe(true);
+    expect(sameRun(version1(), migrateSettings(version1({ startingBalance: '1' })))).toBe(false);
   });
 });
 

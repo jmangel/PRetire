@@ -43,6 +43,22 @@ describe('describeDifferences', () => {
     expect(describeDifferences(house, base)).toEqual(['Life events: 1 life event vs 0 life events']);
   });
 
+  test('a life event with only a date counts, and so does a change to its date', () => {
+    const datedOnly: MonteCarloSettings = {
+      ...base,
+      life_events: [{ name: '', balanceChange: '0', monthlyExpensesChange: '0', on: { kind: 'date', date: '2030-01-01' } }],
+    };
+    expect(describeDifferences(datedOnly, base)).toEqual(['Life events: 1 life event vs 0 life events']);
+
+    const house = (on: MonteCarloSettings['life_events'][number]['on']): MonteCarloSettings => ({
+      ...base,
+      life_events: [{ name: 'Buy house', balanceChange: '-200000', monthlyExpensesChange: '0', on }],
+    });
+    expect(describeDifferences(house({ kind: 'retirement' }), house({ kind: 'date', date: '2030-01-01' }))).toEqual([
+      'Life events: same number, different details',
+    ]);
+  });
+
   test('when income ends', () => {
     const never: MonteCarloSettings = { ...base, jobs: [{ ...base.jobs[0], end: { kind: 'never' } }] };
     expect(describeDifferences(never, base)).toEqual(['Income: same number, different details']);
