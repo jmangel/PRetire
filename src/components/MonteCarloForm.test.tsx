@@ -1203,6 +1203,38 @@ describe('MonteCarloForm scenario tags', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Saved the tags for "Plan".');
   });
 
+  test('Save on a scenario from before tags had their own time keeps its tags at the old time', () => {
+    renderForm();
+    openSaveAs('Plan');
+    clickSave();
+    const earlier = '2020-01-01T00:00:00.000Z';
+    const { tagsSavedAt: _none, ...old } = stored()[0];
+    window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: [{ ...old, savedAt: earlier }] }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(stored()[0].savedAt > earlier).toBe(true);
+    expect(stored()[0].tagsSavedAt).toBe(earlier);
+  });
+
+  test('a restore that brings only newer tags keeps the picked scenario picked', async () => {
+    const { form } = renderForm();
+    openSaveAs('Plan');
+    typeTag('Household: Single');
+    pressEnter();
+    clickSave();
+    const plan = stored()[0];
+    const later = new Date(Date.parse(plan.savedAt) + 60000).toISOString();
+
+    importSettings(form, {
+      pretireScenariosBackup: 1,
+      scenarios: [{ ...plan, tags: { dimensions: { Household: 'Married' }, labels: [] }, tagsSavedAt: later }],
+    });
+    await screen.findByText(/From scenario\.json: updated 1 scenario with newer copies\.$/);
+    expect(screen.queryByText(/no longer picked/)).toBeNull();
+    expect((screen.getByLabelText('Saved scenarios') as HTMLSelectElement).value).toBe(plan.id);
+    expect(screen.getByLabelText('Tags of Plan')).toHaveTextContent('Household: Married');
+  });
+
   test('Edit tags closes, saying why, when another tab deletes the scenario', () => {
     renderForm();
     openSaveAs('Plan');

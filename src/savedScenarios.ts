@@ -207,6 +207,11 @@ export const mergeScenarios = <Settings,>(
             ...(scenario.summary ? { summary: scenario.summary } : {}),
           };
         }
+        // Same settings: as for an unchanged copy, the backup may have
+        // results this copy doesn't (running doesn't change savedAt).
+        if (!settingsFromBackup && scenario.savedAt === here.savedAt && !here.summary && scenario.summary) {
+          merged = { ...merged, summary: scenario.summary };
+        }
         // Each part keeps its own time, so later restores still compare them apart.
         const tagsFrom = tagsFromBackup ? scenario : here;
         const { tags: _tags, tagsSavedAt: _time, ...withoutTags } = merged;
