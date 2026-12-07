@@ -190,7 +190,10 @@ export const mergeScenarios = <Settings,>(
       scenarios.push({ ...scenario, name });
       result.added++;
     } else {
-      const here = scenarios[index];
+      // Running a scenario keeps its results without changing savedAt, so
+      // with the same settings the backup may have results this copy doesn't.
+      const sameSettingsMoreResults = scenario.savedAt === scenarios[index].savedAt && !scenarios[index].summary && scenario.summary;
+      const here = sameSettingsMoreResults ? { ...scenarios[index], summary: scenario.summary } : scenarios[index];
       const settingsFromBackup = scenario.savedAt > here.savedAt;
       const tagsFromBackup = tagsSavedAt(scenario) > tagsSavedAt(here);
       if (settingsFromBackup || tagsFromBackup) {
@@ -207,11 +210,6 @@ export const mergeScenarios = <Settings,>(
             ...(scenario.summary ? { summary: scenario.summary } : {}),
           };
         }
-        // Same settings: as for an unchanged copy, the backup may have
-        // results this copy doesn't (running doesn't change savedAt).
-        if (!settingsFromBackup && scenario.savedAt === here.savedAt && !here.summary && scenario.summary) {
-          merged = { ...merged, summary: scenario.summary };
-        }
         // Each part keeps its own time, so later restores still compare them apart.
         const tagsFrom = tagsFromBackup ? scenario : here;
         const { tags: _tags, tagsSavedAt: _time, ...withoutTags } = merged;
@@ -222,15 +220,10 @@ export const mergeScenarios = <Settings,>(
         };
         scenarios[index] = merged;
         result.updated++;
-      } else if (scenario.savedAt < here.savedAt || tagsSavedAt(scenario) < tagsSavedAt(here)) {
-        result.keptNewer++;
       } else {
-        // Running a scenario keeps its results without changing savedAt, so
-        // the backup may have results this copy doesn't.
-        if (!here.summary && scenario.summary) {
-          scenarios[index] = { ...here, summary: scenario.summary };
-        }
-        result.unchanged++;
+        scenarios[index] = here;
+        if (scenario.savedAt < here.savedAt || tagsSavedAt(scenario) < tagsSavedAt(here)) result.keptNewer++;
+        else result.unchanged++;
       }
     }
   });

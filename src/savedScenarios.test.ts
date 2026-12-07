@@ -192,6 +192,14 @@ describe('tags saved at their own time', () => {
     expect(mergeScenarios(once.saved, [backup]).saved).toEqual(once.saved);
   });
 
+  test('with the same settings and newer tags here, a restore still brings the results only the backup has', () => {
+    const summary = { mode: 'ready' as const, successRate: 0.9, confidence: 90, fingerprint: 'x' };
+    const here = copy('1', EARLY, married, MID);
+    const result = mergeScenarios({ scenarios: [here] }, [{ ...copy('1', EARLY, single), summary }]);
+    expect(result.saved.scenarios[0]).toEqual({ ...here, summary });
+    expect(result).toMatchObject({ keptNewer: 1, updated: 0 });
+  });
+
   test('tagsSavedAt is kept when stored and loaded, and dropped if it is not text', () => {
     const scenarios = [{ ...copy('1', EARLY, married, LATE) }, { ...copy('1', EARLY, married), id: 'b', name: 'B', tagsSavedAt: 5 }];
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ scenarios }));
