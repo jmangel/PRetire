@@ -7,8 +7,13 @@ import { ScenarioTags, cleanTags, withSharedSpelling } from './scenarioTags';
 export type SavedScenario<Settings> = {
   id: string;
   name: string;
-  /** When the scenario was last saved, as an ISO timestamp. */
+  /** When the scenario's settings were last saved, as an ISO timestamp. */
   savedAt: string;
+  /**
+   * When its tags were last saved, if not with the settings. Missing on
+   * scenarios saved before tags had their own time; see tagsSavedAt().
+   */
+  tagsSavedAt?: string;
   settings: Settings;
   /** Missing on scenarios saved before tags existed, which is the same as no tags. */
   tags?: ScenarioTags;
@@ -29,6 +34,10 @@ export type ScenariosBackup<Settings> = {
 };
 
 export const STORAGE_KEY = 'pretire.savedScenarios.v1';
+
+/** When a scenario's tags were last saved: with its settings, unless edited since. */
+export const tagsSavedAt = (scenario: { savedAt: string; tagsSavedAt?: string }) =>
+  scenario.tagsSavedAt ?? scenario.savedAt;
 
 const empty = <Settings,>(): SavedScenarios<Settings> => ({ scenarios: [] });
 
@@ -72,13 +81,14 @@ export const storeScenarios = <Settings,>(saved: SavedScenarios<Settings>): bool
 // Tags or a summary that aren't usable (hand-edited, say) are dropped rather
 // than losing the whole scenario.
 const withCleanExtras = <Settings,>(scenario: SavedScenario<Settings>): SavedScenario<Settings> => {
-  const { tags, summary, ...rest } = scenario;
+  const { tags, summary, tagsSavedAt: tagsTime, ...rest } = scenario;
   const cleanedTags = cleanTags(tags);
   const cleanedSummary = cleanSummary(summary);
   return {
     ...rest,
     ...(cleanedTags ? { tags: cleanedTags } : {}),
     ...(cleanedSummary ? { summary: cleanedSummary } : {}),
+    ...(typeof tagsTime === 'string' ? { tagsSavedAt: tagsTime } : {}),
   };
 };
 
@@ -146,7 +156,10 @@ export type RestoreResult<Settings> = {
  * Add a backup's scenarios to the saved ones. Scenarios are matched by ID,
  * never by name: restoring a backup into the browser it came from updates
  * what's there, and restoring it twice changes nothing. When both copies of
- * a scenario exist, the more recently saved one wins. A restored scenario
+ * a scenario exist, the settings and the tags are merged apart: each comes
+ * from the copy that saved it more recently. (The name and the results go
+ * with the settings.) So a backup from a browser where only the tags were
+ * edited brings those tags without bringing back older settings. A restored scenario
  * whose name another scenario here already has gets " (restored)" added,
  * so two different scenarios never share a name in the list.
  */
@@ -176,20 +189,42 @@ export const mergeScenarios = <Settings,>(
       if (name !== scenario.name) result.renamed++;
       scenarios.push({ ...scenario, name });
       result.added++;
-    } else if (scenarios[index].savedAt > scenario.savedAt) {
-      result.keptNewer++;
-    } else if (scenarios[index].savedAt === scenario.savedAt) {
-      // Running a scenario keeps its results without changing savedAt, so
-      // the backup may have results this copy doesn't.
-      if (!scenarios[index].summary && scenario.summary) {
-        scenarios[index] = { ...scenarios[index], summary: scenario.summary };
-      }
-      result.unchanged++;
     } else {
-      const name = uniqueName(scenario.name, scenario.id);
-      if (name !== scenario.name) result.renamed++;
-      scenarios[index] = { ...scenario, name };
-      result.updated++;
+      // Running a scenario keeps its results without changing savedAt, so
+      // with the same settings the backup may have results this copy doesn't.
+      const sameSettingsMoreResults = scenario.savedAt === scenarios[index].savedAt && !scenarios[index].summary && scenario.summary;
+      const here = sameSettingsMoreResults ? { ...scenarios[index], summary: scenario.summary } : scenarios[index];
+      const settingsFromBackup = scenario.savedAt > here.savedAt;
+      const tagsFromBackup = tagsSavedAt(scenario) > tagsSavedAt(here);
+      if (settingsFromBackup || tagsFromBackup) {
+        let merged: SavedScenario<Settings> = here;
+        if (settingsFromBackup) {
+          const name = uniqueName(scenario.name, scenario.id);
+          if (name !== scenario.name) result.renamed++;
+          const { summary: _old, ...rest } = here;
+          merged = {
+            ...rest,
+            name,
+            settings: scenario.settings,
+            savedAt: scenario.savedAt,
+            ...(scenario.summary ? { summary: scenario.summary } : {}),
+          };
+        }
+        // Each part keeps its own time, so later restores still compare them apart.
+        const tagsFrom = tagsFromBackup ? scenario : here;
+        const { tags: _tags, tagsSavedAt: _time, ...withoutTags } = merged;
+        merged = {
+          ...withoutTags,
+          ...(tagsFrom.tags ? { tags: tagsFrom.tags } : {}),
+          ...(tagsSavedAt(tagsFrom) !== merged.savedAt ? { tagsSavedAt: tagsSavedAt(tagsFrom) } : {}),
+        };
+        scenarios[index] = merged;
+        result.updated++;
+      } else {
+        scenarios[index] = here;
+        if (scenario.savedAt < here.savedAt || tagsSavedAt(scenario) < tagsSavedAt(here)) result.keptNewer++;
+        else result.unchanged++;
+      }
     }
   });
 
