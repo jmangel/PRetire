@@ -130,6 +130,67 @@ describe('backups', () => {
   });
 });
 
+describe('tags saved at their own time', () => {
+  const EARLY = '2026-10-01T00:00:00.000Z';
+  const MID = '2026-10-10T00:00:00.000Z';
+  const LATE = '2026-10-20T00:00:00.000Z';
+  const married = { dimensions: { Household: 'Married' }, labels: [] };
+  const single = { dimensions: { Household: 'Single' }, labels: [] };
+  const copy = (balance: string, savedAt: string, tags: typeof married, tagsTime?: string, name = 'Plan') => ({
+    id: 'a', name, savedAt, settings: { balance }, tags, ...(tagsTime ? { tagsSavedAt: tagsTime } : {}),
+  });
+
+  test('a backup whose tags were edited later brings the tags, not its older settings', () => {
+    // Here: settings saved LATE, tags EARLY. Backup: settings EARLY, tags edited at MID.
+    const here = copy('2', LATE, married, EARLY);
+    const backup = copy('1', EARLY, single, MID);
+    const result = mergeScenarios({ scenarios: [here] }, [backup]);
+    expect(result.saved.scenarios[0]).toEqual({ ...here, tags: single, tagsSavedAt: MID });
+    expect(result).toMatchObject({ updated: 1, keptNewer: 0 });
+  });
+
+  test('a backup with newer settings brings them, its name and results, and keeps newer tags here', () => {
+    const summary = { mode: 'ready' as const, successRate: 0.9, confidence: 90, fingerprint: 'x' };
+    const here = copy('1', EARLY, married, LATE, 'Old name');
+    const backup = { ...copy('2', MID, single, undefined, 'New name'), summary };
+    const [merged] = mergeScenarios({ scenarios: [here] }, [backup]).saved.scenarios;
+    expect(merged).toEqual({ id: 'a', name: 'New name', savedAt: MID, settings: { balance: '2' }, summary, tags: married, tagsSavedAt: LATE });
+  });
+
+  test('a scenario saved before tags had their own time counts its tags as saved with the settings', () => {
+    // Neither copy has tagsSavedAt: the newer copy wins whole, as before.
+    const result = mergeScenarios({ scenarios: [copy('1', EARLY, married)] }, [copy('2', LATE, single)]);
+    expect(result.saved.scenarios[0]).toEqual(copy('2', LATE, single));
+    // A tag edit here after an old backup's save keeps the tags here.
+    const edited = copy('1', EARLY, married, LATE);
+    const kept = mergeScenarios({ scenarios: [edited] }, [copy('2', MID, single)]);
+    expect(kept.saved.scenarios[0]).toEqual({ ...copy('2', MID, single), tags: married, tagsSavedAt: LATE });
+  });
+
+  test('older parts in the backup change nothing, and the same parts count as unchanged', () => {
+    const here = copy('2', LATE, married, LATE);
+    expect(mergeScenarios({ scenarios: [here] }, [copy('1', EARLY, single, MID)])).toMatchObject({ keptNewer: 1, updated: 0 });
+    expect(mergeScenarios({ scenarios: [here] }, [here])).toMatchObject({ unchanged: 1, updated: 0, keptNewer: 0 });
+    expect(mergeScenarios({ scenarios: [here] }, [copy('1', EARLY, single, MID)]).saved.scenarios[0]).toEqual(here);
+  });
+
+  test('restoring the merged copy again changes nothing', () => {
+    const once = mergeScenarios({ scenarios: [copy('2', LATE, married, EARLY)] }, [copy('1', EARLY, single, MID)]);
+    const twice = mergeScenarios(once.saved, [copy('1', EARLY, single, MID)]);
+    expect(twice.saved).toEqual(once.saved);
+    // Its settings here are still newer than the backup's.
+    expect(twice).toMatchObject({ updated: 0, keptNewer: 1 });
+  });
+
+  test('tagsSavedAt is kept when stored and loaded, and dropped if it is not text', () => {
+    const scenarios = [{ ...copy('1', EARLY, married, LATE) }, { ...copy('1', EARLY, married), id: 'b', name: 'B', tagsSavedAt: 5 }];
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ scenarios }));
+    const loaded = loadScenarios(isSettings).scenarios;
+    expect(loaded[0].tagsSavedAt).toBe(LATE);
+    expect('tagsSavedAt' in loaded[1]).toBe(false);
+  });
+});
+
 describe('tags', () => {
   test('are kept when stored and loaded, and scenarios without them load as before', () => {
     const tagged = { ...scenario('a'), tags: { dimensions: { Household: 'Married' }, labels: ['favorite'] } };

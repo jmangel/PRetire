@@ -1182,7 +1182,8 @@ describe('MonteCarloForm scenario tags', () => {
     pressEnter();
     clickSave();
     expect(screen.getByLabelText('Tags of Plan')).toHaveTextContent('Household: Single');
-    // An older save time, so the edit has to move it forward.
+    // An older save time: the edit gives the tags their own, later time
+    // and leaves the settings' time as it was.
     const earlier = '2020-01-01T00:00:00.000Z';
     window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: [{ ...stored()[0], savedAt: earlier }] }));
 
@@ -1196,7 +1197,8 @@ describe('MonteCarloForm scenario tags', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save tags' }));
 
     expect(stored()[0].tags).toEqual({ dimensions: { Household: 'Married' }, labels: ['favorite'] });
-    expect(stored()[0].savedAt > earlier).toBe(true);
+    expect(stored()[0].savedAt).toBe(earlier);
+    expect(stored()[0].tagsSavedAt > earlier).toBe(true);
     expect(screen.getByLabelText('Tags of Plan')).toHaveTextContent('Household: Married');
     expect(screen.getByRole('status')).toHaveTextContent('Saved the tags for "Plan".');
   });
