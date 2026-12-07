@@ -238,6 +238,12 @@ there are enough tags for it to matter.
   newer copy. Today editing tags counts as a save of the whole scenario, so
   restoring a backup from a browser where only the tags were edited brings
   back that browser's older settings.
+  Built: editing tags sets `tagsSavedAt` and leaves `savedAt` (the
+  settings' time) alone. A scenario without `tagsSavedAt` counts its tags as
+  saved with its settings. A restore takes the settings (with the name and
+  results) from the copy whose `savedAt` is newer, and the tags from the
+  copy whose tag time is newer. The restore message counts a scenario as
+  updated when either part came from the backup.
 - Check the shape of each item in imported settings, so a hand-edited file
   can't crash the form (single-file import already had this weakness).
   Built: `settingsProblem` in `src/calculators/Settings.ts` checks each
