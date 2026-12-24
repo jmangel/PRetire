@@ -1,8 +1,10 @@
 import { FormEvent, useState } from 'react';
 import { Alert, Badge, Button, Form, Modal } from 'react-bootstrap';
 import {
+  ConfirmedTagChange,
   ScenarioTags,
   TagChange,
+  TagChangeResult,
   scenarioCount,
   tagChangeProblem,
   tagChangeSubject,
@@ -31,14 +33,16 @@ type TagItem = {
  */
 const ManageTagsDialog = ({ scenarios, onChange, onClose }: {
   scenarios: TagScenario[];
-  /** Makes the change; returns what it did, or why it couldn't. */
-  onChange: (change: TagChange) => { message: string } | { error: string };
+  /** Makes the change the user confirmed; returns what it did, or why it couldn't. */
+  onChange: (change: TagChange, confirmed: ConfirmedTagChange) => TagChangeResult;
   onClose: () => void;
 }) => {
   // The tag being renamed, and the name typed for it.
   const [editing, setEditing] = useState<{ key: string; text: string } | null>(null);
-  // The change waiting for a yes: a merge or a remove.
-  const [asking, setAsking] = useState<{ key: string; change: TagChange; question: string; action: string } | null>(null);
+  // The change waiting for a yes: a merge or a remove. Its question is
+  // worked out from the list as it is now, so it stays true if another tab
+  // changes tags while it's open.
+  const [asking, setAsking] = useState<{ key: string; change: TagChange; remove: boolean } | null>(null);
   const [error, setError] = useState<{ key: string; text: string } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -77,8 +81,9 @@ const ManageTagsDialog = ({ scenarios, onChange, onClose }: {
     setMessage(null);
   };
 
-  const apply = (key: string, change: TagChange) => {
-    const result = onChange(change);
+  // `count` is the number of scenarios the user was shown for the tag.
+  const apply = (key: string, change: TagChange, count: number) => {
+    const result = onChange(change, { merge: !!tagMergeTarget(scenarios, change), count });
     if ('error' in result) {
       setAsking(null);
       setError({ key, text: result.error });
@@ -101,28 +106,30 @@ const ManageTagsDialog = ({ scenarios, onChange, onClose }: {
       setError({ key: item.key, text: problem });
       return;
     }
-    const target = tagMergeTarget(scenarios, change);
-    if (!target) {
-      apply(item.key, change);
+    if (!tagMergeTarget(scenarios, change)) {
+      apply(item.key, change, item.count);
       return;
     }
     setError(null);
-    setAsking({
-      key: item.key,
-      change,
-      question: `"${target.text}" is already used by ${scenarioCount(target.count)}. Rename "${tagChangeSubject(change)}" (${scenarioCount(item.count)}) to it, so they are ${item.oneOf}?`,
-      action: 'Merge',
-    });
+    setAsking({ key: item.key, change, remove: false });
   };
 
   const askRemove = (item: TagItem) => {
     reset();
-    setAsking({
-      key: item.key,
-      change: item.remove,
-      question: `Remove "${tagChangeSubject(item.remove)}" from ${scenarioCount(item.count)}?`,
-      action: 'Remove',
-    });
+    setAsking({ key: item.key, change: item.remove, remove: true });
+  };
+
+  // The question and its button for the change waiting for a yes.
+  const question = (item: TagItem, change: TagChange, remove: boolean) => {
+    const subject = tagChangeSubject(change);
+    if (remove) return { text: `Remove "${subject}" from ${scenarioCount(item.count)}?`, action: 'Remove' };
+    const target = tagMergeTarget(scenarios, change);
+    const to = 'to' in change ? change.to : '';
+    if (!target) return { text: `Rename "${subject}" (${scenarioCount(item.count)}) to "${to}"?`, action: 'Rename' };
+    return {
+      text: `"${target.text}" is already used by ${scenarioCount(target.count)}. Rename "${subject}" (${scenarioCount(item.count)}) to it, so they are ${item.oneOf}?`,
+      action: 'Merge',
+    };
   };
 
   const row = (item: TagItem, indent: boolean) => {
@@ -174,15 +181,18 @@ const ManageTagsDialog = ({ scenarios, onChange, onClose }: {
           </div>
         )}
         {error?.key === item.key && <div className="small text-danger mt-1" role="alert">{error.text}</div>}
-        {asking?.key === item.key && (
-          <div className="small mt-1 d-flex flex-wrap align-items-center gap-2">
-            <span>{asking.question}</span>
-            <Button size="sm" variant={asking.action === 'Remove' ? 'danger' : 'primary'} onClick={() => apply(item.key, asking.change)}>
-              {asking.action}
-            </Button>
-            <Button size="sm" variant="link" onClick={() => setAsking(null)}>Cancel</Button>
-          </div>
-        )}
+        {asking?.key === item.key && (() => {
+          const { text, action } = question(item, asking.change, asking.remove);
+          return (
+            <div className="small mt-1 d-flex flex-wrap align-items-center gap-2">
+              <span>{text}</span>
+              <Button size="sm" variant={asking.remove ? 'danger' : 'primary'} onClick={() => apply(item.key, asking.change, item.count)}>
+                {action}
+              </Button>
+              <Button size="sm" variant="link" onClick={() => setAsking(null)}>Cancel</Button>
+            </div>
+          );
+        })()}
       </li>
     );
   };

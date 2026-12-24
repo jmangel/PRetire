@@ -13,8 +13,10 @@ import {
   STORAGE_KEY,
 } from '../savedScenarios';
 import {
+  ConfirmedTagChange,
   ScenarioTags,
   TagChange,
+  TagChangeResult,
   applyTagChange,
   describeTagChange,
   emptyTags,
@@ -67,6 +69,7 @@ const describeRestore = (
 
 const changedElsewhere = (name: string) =>
   `"${name}" was saved with other settings in another tab, so it isn't picked anymore. The form keeps your settings. To load the new settings, pick it again.`;
+const TAGS_CHANGED_ELSEWHERE = 'Another tab changed these tags. The list now shows them; check it and try again.';
 const deletedElsewhere = (name: string) => `"${name}" was deleted in another tab, so its tags weren't saved.`;
 
 const STORAGE_REFUSED = "Couldn't save: this browser is blocking or out of storage for this site.";
@@ -147,8 +150,9 @@ export const useSavedScenarios = <Settings,>(
     return () => window.removeEventListener('storage', handleStorage);
   }, [isSettings]);
 
-  // Saved scenarios only change through here, so what's shown always matches
-  // what's stored. The change is applied to what's in storage now. Returns
+  // Saved scenarios change through here (and changeTag, which keeps a new
+  // spelling), so what's shown always matches what's stored. The change is
+  // applied to what's in storage now. Returns
   // false, with an error shown, if the browser refused.
   const update = (
     change: (current: SavedScenarios<Settings>) => SavedScenarios<Settings>,
@@ -363,25 +367,39 @@ export const useSavedScenarios = <Settings,>(
    * Renames or removes a tag on every scenario that has it, as a tag edit
    * on each: they get a new tag time, and their settings time stays. It's
    * applied to what's stored now, so it covers what another tab saved.
-   * Returns what it did, or why it couldn't.
+   * `confirmed` is what the user agreed to: whether it merges, and how many
+   * scenarios have the tag. If what's stored says otherwise (another tab
+   * changed tags since this tab heard), nothing changes and the user is
+   * asked again. Returns what it did, or why it couldn't.
    */
-  const changeTag = (requested: TagChange): { message: string } | { error: string } => {
+  const changeTag = (requested: TagChange, confirmed: ConfirmedTagChange): TagChangeResult => {
     const change = trimmedChange(requested);
     const current = loadScenarios(isSettings);
     const problem = tagChangeProblem(current.scenarios, change);
-    if (problem) return { error: problem };
+    if (problem) {
+      setSaved(current);
+      return { error: problem };
+    }
     const merged = !!tagMergeTarget(current.scenarios, change);
     const count = current.scenarios.filter((scenario) => hasTagOf(scenario.tags, change)).length;
+    if (merged !== confirmed.merge || count !== confirmed.count) {
+      setSaved(current);
+      return { error: TAGS_CHANGED_ELSEWHERE };
+    }
     const tagsTime = new Date().toISOString();
-    const scenarios = current.scenarios.map((scenario) => {
+    const asTagEdit = ({ tags: _old, ...rest }: SavedScenario<Settings>, tags: ScenarioTags | undefined): SavedScenario<Settings> =>
+      tags && hasTags(tags) ? { ...rest, tags, tagsSavedAt: tagsTime } : { ...rest, tagsSavedAt: tagsTime };
+    const changed = current.scenarios.map((scenario): SavedScenario<Settings> => {
       const tags = scenario.tags && applyTagChange(scenario.tags, change);
-      if (!tags || tags === scenario.tags) return scenario;
-      const { tags: _old, ...rest } = scenario;
-      return hasTags(tags) ? { ...rest, tags, tagsSavedAt: tagsTime } : { ...rest, tagsSavedAt: tagsTime };
+      return !tags || tags === scenario.tags ? scenario : asTagEdit(scenario, tags);
     });
     // The change gave every scenario with the tag the new spelling, so it
-    // wins over the spelling stored before (unlike other changes; see update).
-    const next = { ...current, scenarios: withSharedSpelling(scenarios) };
+    // wins over the spelling stored before (unlike other changes; see
+    // update). A scenario whose spelling that changes is a tag edit too.
+    const scenarios = withSharedSpelling(changed).map((scenario, i) =>
+      JSON.stringify(scenario.tags) === JSON.stringify(changed[i].tags) ? scenario : asTagEdit(scenario, scenario.tags)
+    );
+    const next = { ...current, scenarios };
     if (!storeScenarios(next)) return { error: STORAGE_REFUSED };
     setSaved(next);
     const message = describeTagChange(change, count, merged);

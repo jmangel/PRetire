@@ -3,8 +3,10 @@ import { Badge, Button, ButtonGroup, Card, Dropdown, Form } from 'react-bootstra
 import {
   NO_VALUE,
   ScenarioGroup,
+  ConfirmedTagChange,
   ScenarioTags,
   TagChange,
+  TagChangeResult,
   TagFilters,
   TagVocabulary,
   dimensionAfter,
@@ -76,22 +78,23 @@ const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, 
   /** Starts a new scenario for an empty cell of the compare grid. */
   onCreate: (start: CreateStart) => void;
   /** Renames or removes a tag on every scenario; returns what it did, or why it couldn't. */
-  onChangeTag: (change: TagChange) => { message: string } | { error: string };
+  onChangeTag: (change: TagChange, confirmed: ConfirmedTagChange) => TagChangeResult;
 }) => {
   const [filters, setFilters] = useState<TagFilters>(emptyFilters());
   const [groupBy, setGroupBy] = useState<[string, string]>(['', '']);
   const [view, setView] = useState<'list' | 'compare'>('list');
   const [managing, setManaging] = useState(false);
-  // The last tag change, for the compare grid's choices to follow.
-  const [lastTagChange, setLastTagChange] = useState<{ change: TagChange; count: number } | null>(null);
+  // The last tag change, for the compare grid's choices to follow. A new
+  // object each time, so the same change twice still reaches the grid.
+  const [lastTagChange, setLastTagChange] = useState<{ change: TagChange } | null>(null);
 
   // Filters and groupings that name a renamed tag follow it.
-  const changeTag = (change: TagChange) => {
-    const result = onChangeTag(change);
+  const changeTag = (change: TagChange, confirmed: ConfirmedTagChange) => {
+    const result = onChangeTag(change, confirmed);
     if ('message' in result) {
       setFilters((current) => filtersAfter(current, change));
       setGroupBy(([first, second]) => [dimensionAfter(first, change), dimensionAfter(second, change)]);
-      setLastTagChange((last) => ({ change, count: (last?.count ?? 0) + 1 }));
+      setLastTagChange({ change });
     }
     return result;
   };

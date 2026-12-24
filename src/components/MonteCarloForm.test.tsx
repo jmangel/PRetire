@@ -1857,18 +1857,83 @@ describe('MonteCarloForm scenario library', () => {
       expect(within(library()).getByText('City: ATX', { selector: 'div' })).toBeInTheDocument();
     });
 
-    test('the compare grid keeps a renamed dimension picked', () => {
-      sample();
+    test('the compare grid keeps renamed dimensions picked', () => {
+      seed([
+        ['A', { Household: 'Single', Location: 'Austin', Age: '60' }],
+        ['B', { Household: 'Married', Location: 'Lisbon', Age: '65' }],
+      ]);
       renderForm();
       openLibrary();
+      const choice = (label: string) => (within(library()).getByLabelText(label) as HTMLSelectElement).value;
       fireEvent.click(within(library()).getByRole('button', { name: 'Compare' }));
       fireEvent.change(within(library()).getByLabelText('Rows'), { target: { value: 'Location' } });
-      expect((within(library()).getByLabelText('Columns') as HTMLSelectElement).value).toBe('Household');
+      fireEvent.change(within(library()).getByLabelText('Columns'), { target: { value: 'Age' } });
+      fireEvent.change(within(library()).getByLabelText('Split by'), { target: { value: 'Household' } });
       fireEvent.click(within(library()).getByRole('button', { name: 'Manage tags' }));
-      renameTo('Location', 'City');
+      // New names that sort after the others, so the grid's first-choice
+      // fallback would pick something else.
+      renameTo('Location', 'Zone');
+      renameTo('Household', 'Xhousehold');
       fireEvent.click(within(dialog()).getByRole('button', { name: 'Done' }));
-      expect((within(library()).getByLabelText('Rows') as HTMLSelectElement).value).toBe('City');
-      expect((within(library()).getByLabelText('Columns') as HTMLSelectElement).value).toBe('Household');
+      expect([choice('Rows'), choice('Columns'), choice('Split by')]).toEqual(['Zone', 'Age', 'Xhousehold']);
+    });
+
+    test("a change applies to what's stored, and asks again if another tab changed the tags", () => {
+      sample();
+      renderForm();
+      openManage();
+      // Another tab saves two more scenarios, and no storage event comes here.
+      const list = stored();
+      const extra = (id: string, name: string, location: string) => ({
+        ...list[1], id, name, tags: { dimensions: { Location: location }, labels: [] },
+      });
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({
+        scenarios: [...list, extra('x1', 'Other Austin', 'Austin'), extra('x2', 'Other ATX', 'ATX')],
+      }));
+
+      // The dialog showed "Austin" on 2 scenarios, and "ATX" as a new value.
+      renameTo('Location: Austin', 'ATX');
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent(
+        'Another tab changed these tags. The list now shows them; check it and try again.'
+      );
+      expect(tagsOf('Austin married').dimensions.Location).toBe('Austin');
+      expect(within(dialog()).getByRole('button', { name: 'Rename "Location: ATX"' })).toBeInTheDocument();
+
+      // The rename field stays open. Now it's a merge, with the stored counts.
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Save' }));
+      expect(within(dialog()).getByText(
+        '"Location: ATX" is already used by 1 scenario. Rename "Location: Austin" (3 scenarios) to it, so they are one value?'
+      )).toBeInTheDocument();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Merge' }));
+      expect(['Austin married', 'Austin single', 'Other Austin', 'Other ATX'].map((name) => tagsOf(name).dimensions.Location))
+        .toEqual(['ATX', 'ATX', 'ATX', 'ATX']);
+      expect(stored()).toHaveLength(7);
+    });
+
+    test('a scenario whose spelling a merge changes gets a new tag time too', () => {
+      seed([['A', { Loc: 'sb' }], ['B', { Location: 'SB' }]]);
+      renderForm();
+      openManage();
+      renameTo('Loc', 'Location');
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Merge' }));
+      const [a, b] = stored();
+      expect([a.tags.dimensions, b.tags.dimensions]).toEqual([{ Location: 'sb' }, { Location: 'sb' }]);
+      expect(b.tagsSavedAt > b.savedAt).toBe(true);
+    });
+
+    test('an open question shows the count as it is now', () => {
+      sample();
+      renderForm();
+      openManage();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove "favorite"' }));
+      expect(within(dialog()).getByText('Remove "favorite" from 1 scenario?')).toBeInTheDocument();
+      const list = stored();
+      list[1] = { ...list[1], tags: { ...list[1].tags, labels: ['favorite'] } };
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: list }));
+      fireEvent(window, new StorageEvent('storage', { key: 'pretire.savedScenarios.v1' }));
+      expect(within(dialog()).getByText('Remove "favorite" from 2 scenarios?')).toBeInTheDocument();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove' }));
+      expect(within(dialog()).getByRole('status')).toHaveTextContent('Removed "favorite" from 2 scenarios.');
     });
 
     test('keeps the picked scenario picked', () => {

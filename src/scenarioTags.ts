@@ -296,6 +296,12 @@ export type TagChange =
   | { kind: 'removeLabel'; label: string }
   | { kind: 'removeDimension'; dimension: string };
 
+/** What the user agreed to for a change: whether it merges, and how many scenarios have the tag. */
+export type ConfirmedTagChange = { merge: boolean; count: number };
+
+/** What a change did, or why it couldn't be made. */
+export type TagChangeResult = { message: string } | { error: string };
+
 /** How many scenarios have each dimension, value and label, in vocabulary order. */
 export type TagCounts = {
   dimensions: Array<{ name: string; count: number; values: Array<{ value: string; count: number }> }>;
@@ -304,22 +310,15 @@ export type TagCounts = {
 
 export const tagCounts = (scenarios: Array<{ tags?: ScenarioTags }>): TagCounts => {
   const vocabulary = tagVocabulary(scenarios);
-  const count = (has: (tags: ScenarioTags) => boolean) => scenarios.filter(({ tags }) => !!tags && has(tags)).length;
-  const valueIn = (tags: ScenarioTags, dimension: string) =>
-    Object.entries(tags.dimensions).find(([name]) => sameText(name, dimension))?.[1];
+  // Counted the same way a change finds the scenarios it changes.
+  const count = (change: TagChange) => scenarios.filter(({ tags }) => hasTagOf(tags, change)).length;
   return {
     dimensions: vocabulary.dimensions.map(({ name, values }) => ({
       name,
-      count: count((tags) => valueIn(tags, name) !== undefined),
-      values: values.map((value) => ({
-        value,
-        count: count((tags) => {
-          const has = valueIn(tags, name);
-          return has !== undefined && sameText(has, value);
-        }),
-      })),
+      count: count({ kind: 'removeDimension', dimension: name }),
+      values: values.map((value) => ({ value, count: count({ kind: 'removeValue', dimension: name, value }) })),
     })),
-    labels: vocabulary.labels.map((label) => ({ label, count: count((tags) => tags.labels.some((l) => sameText(l, label))) })),
+    labels: vocabulary.labels.map((label) => ({ label, count: count({ kind: 'removeLabel', label }) })),
   };
 };
 

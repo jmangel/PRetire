@@ -48,8 +48,8 @@ const CompareGrid = ({ scenarios, vocabulary, filters, lastTagChange, onLoad, on
   scenarios: GridScenario[];
   vocabulary: TagVocabulary;
   filters: TagFilters;
-  /** The last tag change from Manage tags, and how many there were, so the picked dimensions follow a rename. */
-  lastTagChange?: { change: TagChange; count: number } | null;
+  /** The last tag change from Manage tags, so the picked dimensions follow a rename. */
+  lastTagChange?: { change: TagChange } | null;
   /** Loads a scenario into the form and runs it. */
   onLoad: (id: string) => void;
   /** Starts a new scenario for an empty cell. */
