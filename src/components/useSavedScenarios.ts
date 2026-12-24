@@ -8,6 +8,7 @@ import {
   newScenarioId,
   requestPersistentStorage,
   storeScenarios,
+  tagsSavedAt,
   toBackup,
   STORAGE_KEY,
 } from '../savedScenarios';
@@ -196,8 +197,10 @@ export const useSavedScenarios = <Settings,>(
     const savedAt = new Date().toISOString();
     // The results on the page go with the settings only if they came from them.
     const summary = form.summaryFor(settings);
+    // The tags keep their own time: a scenario from before tags had one
+    // takes it from the settings' last save.
     const withSettings = ({ summary: _old, ...scenario }: SavedScenario<Settings>): SavedScenario<Settings> =>
-      ({ ...scenario, settings, savedAt, ...(summary ? { summary } : {}) });
+      ({ ...scenario, settings, savedAt, tagsSavedAt: tagsSavedAt(scenario), ...(summary ? { summary } : {}) });
     // Only the settings (and the results that go with them) change, on the
     // copy in storage, so a rename or tag edit another tab just made stays. If another tab deleted it
     // meanwhile, saving puts it back.
@@ -263,11 +266,12 @@ export const useSavedScenarios = <Settings,>(
     tell(`Renamed "${selected.name}" to "${name}".`);
   };
 
-  // Editing tags counts as a save, so a backup's older copy won't undo it.
+  // Editing tags saves them with their own time, so a backup's older tags
+  // won't undo the edit, and a backup's newer settings still restore.
   const setTags = (id: string, tags: ScenarioTags) => {
     const scenario = saved.scenarios.find((candidate) => candidate.id === id);
     if (!scenario) return;
-    const savedAt = new Date().toISOString();
+    const tagsTime = new Date().toISOString();
     // Another tab may have deleted it just before this tab heard about it.
     let gone = false;
     const stored = update((current) => {
@@ -277,7 +281,7 @@ export const useSavedScenarios = <Settings,>(
         scenarios: current.scenarios.map((candidate) => {
           if (candidate.id !== id) return candidate;
           const { tags: _old, ...rest } = candidate;
-          return hasTags(tags) ? { ...rest, tags, savedAt } : { ...rest, savedAt };
+          return hasTags(tags) ? { ...rest, tags, tagsSavedAt: tagsTime } : { ...rest, tagsSavedAt: tagsTime };
         }),
       };
     });
