@@ -1943,6 +1943,21 @@ describe('MonteCarloForm scenario library', () => {
       expect(tagsOf('Lisbon idea').dimensions.Location).toBe('Lisbon');
     });
 
+    test('checks a dimension merge again against storage when it is made', () => {
+      seed([['A', { Loc: 'SB' }], ['B', { Location: 'Austin' }]]);
+      renderForm();
+      openManage();
+      renameTo('Loc', 'Location');
+      expect(within(dialog()).getByRole('button', { name: 'Merge' })).toBeInTheDocument();
+      // Another tab gives A a "Location" value too, and no storage event comes here.
+      const list = stored();
+      list[0] = { ...list[0], tags: { dimensions: { Loc: 'SB', Location: 'Goleta' }, labels: [] } };
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: list }));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Merge' }));
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent('Can\'t merge "Loc" into "Location": this scenario has a value for both: "A".');
+      expect([tagsOf('A').dimensions, tagsOf('B').dimensions]).toEqual([{ Loc: 'SB', Location: 'Goleta' }, { Location: 'Austin' }]);
+    });
+
     test('says why at the top when the tag is gone from storage', () => {
       sample();
       renderForm();

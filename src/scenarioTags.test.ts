@@ -350,15 +350,17 @@ describe('filters and choices after a tag change', () => {
 });
 
 describe('dimension names that every object has', () => {
-  test('"constructor" works as a dimension name', () => {
-    const renamed = applyTagChange(tags({ Location: 'SB' }), { kind: 'renameDimension', from: 'Location', to: 'constructor' });
-    expect(withSharedSpelling([{ tags: renamed }])).toEqual([{ tags: tags({ constructor: 'SB' }) }]);
+  test('are refused as dimension names when renamed, typed or stored', () => {
+    ['constructor', 'toString', '__proto__', ' hasOwnProperty '].forEach((name) => {
+      expect(tagChangeProblem(scenarios, { kind: 'renameDimension', from: 'Location', to: name })).toBe(`"${name.trim()}" can't be a name.`);
+      expect(parseTag(`${name}: x`, vocabulary)).toBeNull();
+      expect(suggestTags(`${name}: x`, vocabulary, emptyTags())).toEqual([]);
+    });
+    expect(cleanTags(JSON.parse('{"dimensions":{"__proto__":"x","constructor":"y","Household":"Single"},"labels":[]}')))
+      .toEqual(tags({ Household: 'Single' }));
+    // As a value or a label they're only text.
+    expect(parseTag('Location: constructor', vocabulary)).toEqual({ kind: 'dimension', dimension: 'Location', value: 'constructor' });
+    expect(parseTag('toString', vocabulary)).toEqual({ kind: 'label', label: 'toString' });
     expect(valueOf(tags({}), 'constructor')).toBe(NO_VALUE);
-    expect(valueOf(renamed, 'constructor')).toBe('SB');
-  });
-
-  test('"__proto__" is refused as a name, and dropped when stored', () => {
-    expect(tagChangeProblem(scenarios, { kind: 'renameDimension', from: 'Location', to: '__proto__' })).toBe('"__proto__" can\'t be a name.');
-    expect(cleanTags(JSON.parse('{"dimensions":{"__proto__":"x","Household":"Single"},"labels":[]}'))).toEqual(tags({ Household: 'Single' }));
   });
 });

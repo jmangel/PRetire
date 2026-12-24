@@ -97,6 +97,17 @@ export type ScenarioFormHooks<Settings> = {
   summaryFor: (settings: Settings) => ResultSummary | undefined;
 };
 
+/**
+ * The scenario with new tags, saved as a tag edit: the tags get their own
+ * time, and the settings time stays. A backup restore goes by that time.
+ * Empty tags are left out.
+ */
+const asTagEdit = <Settings,>(
+  { tags: _old, ...rest }: SavedScenario<Settings>,
+  tags: ScenarioTags | undefined,
+  tagsTime: string
+): SavedScenario<Settings> => (tags && hasTags(tags) ? { ...rest, tags, tagsSavedAt: tagsTime } : { ...rest, tagsSavedAt: tagsTime });
+
 /** The settings of the picked scenario that this tab has, and their save time. */
 type PickedCopy<Settings> = { savedAt: string; settings: Settings };
 
@@ -350,11 +361,7 @@ export const useSavedScenarios = <Settings,>(
       gone = !current.scenarios.some((candidate) => candidate.id === id);
       return {
         ...current,
-        scenarios: current.scenarios.map((candidate) => {
-          if (candidate.id !== id) return candidate;
-          const { tags: _old, ...rest } = candidate;
-          return hasTags(tags) ? { ...rest, tags, tagsSavedAt: tagsTime } : { ...rest, tagsSavedAt: tagsTime };
-        }),
+        scenarios: current.scenarios.map((candidate) => (candidate.id === id ? asTagEdit(candidate, tags, tagsTime) : candidate)),
       };
     });
     if (!stored) return;
@@ -387,17 +394,15 @@ export const useSavedScenarios = <Settings,>(
       return { error: TAGS_CHANGED_ELSEWHERE };
     }
     const tagsTime = new Date().toISOString();
-    const asTagEdit = ({ tags: _old, ...rest }: SavedScenario<Settings>, tags: ScenarioTags | undefined): SavedScenario<Settings> =>
-      tags && hasTags(tags) ? { ...rest, tags, tagsSavedAt: tagsTime } : { ...rest, tagsSavedAt: tagsTime };
     const changed = current.scenarios.map((scenario): SavedScenario<Settings> => {
       const tags = scenario.tags && applyTagChange(scenario.tags, change);
-      return !tags || tags === scenario.tags ? scenario : asTagEdit(scenario, tags);
+      return !tags || tags === scenario.tags ? scenario : asTagEdit(scenario, tags, tagsTime);
     });
     // The change gave every scenario with the tag the new spelling, so it
     // wins over the spelling stored before (unlike other changes; see
     // update). A scenario whose spelling that changes is a tag edit too.
     const scenarios = withSharedSpelling(changed).map((scenario, i) =>
-      JSON.stringify(scenario.tags) === JSON.stringify(changed[i].tags) ? scenario : asTagEdit(scenario, scenario.tags)
+      JSON.stringify(scenario.tags) === JSON.stringify(changed[i].tags) ? scenario : asTagEdit(scenario, scenario.tags, tagsTime)
     );
     const next = { ...current, scenarios };
     if (!storeScenarios(next)) return { error: STORAGE_REFUSED };

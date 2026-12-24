@@ -19,11 +19,11 @@ const sameText = (a: string, b: string) => a.localeCompare(b, undefined, { sensi
 const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
 // "(none)" can't be a value: filters and groups would mix it up with having no value.
 const isNoValue = (value: string) => sameText(value.trim(), NO_VALUE);
-// Dimensions are keys of a plain object, so a name like "constructor" must
-// be looked up as the object's own key, not one every object inherits. And
-// "__proto__" can't be a key at all.
+// Dimensions are keys of plain objects, which every object already has a
+// few of ("constructor", "toString", "__proto__"). Lookups would find those
+// instead, so they can't be dimension names. `has` is for lookups anyway.
 const has = (record: Record<string, string>, key: string) => Object.prototype.hasOwnProperty.call(record, key);
-const isReservedName = (name: string) => name.trim() === '__proto__';
+const isReservedName = (name: string) => name.trim() in Object.prototype;
 
 /** Tags as stored, or undefined if `value` isn't a usable set of tags. */
 export const cleanTags = (value: unknown): ScenarioTags | undefined => {
@@ -136,7 +136,7 @@ export const parseTag = (text: string, vocabulary: TagVocabulary): ParsedTag | n
   }
   const dimensionText = text.slice(0, colon).trim();
   const valueText = text.slice(colon + 1).trim();
-  if (!dimensionText || !valueText || isNoValue(valueText)) return null;
+  if (!dimensionText || isReservedName(dimensionText) || !valueText || isNoValue(valueText)) return null;
   const known = vocabulary.dimensions.find((d) => sameText(d.name, dimensionText));
   return {
     kind: 'dimension',
@@ -214,7 +214,7 @@ export const suggestTags = (
   if (colon !== -1) {
     const dimensionText = input.slice(0, colon).trim();
     const valueText = input.slice(colon + 1).trim();
-    if (!dimensionText) return [];
+    if (!dimensionText || isReservedName(dimensionText)) return [];
     const known = vocabulary.dimensions.find((d) => sameText(d.name, dimensionText));
     const dimension = known?.name ?? dimensionText;
     const current = Object.entries(tags.dimensions).find(([name]) => sameText(name, dimension))?.[1];
@@ -334,8 +334,8 @@ export const hasTagOf = (tags: ScenarioTags | undefined, change: TagChange): boo
   switch (change.kind) {
     case 'renameValue':
     case 'removeValue': {
-      const has = valueIn(change.dimension);
-      return has !== undefined && sameText(has, change.kind === 'renameValue' ? change.from : change.value);
+      const value = valueIn(change.dimension);
+      return value !== undefined && sameText(value, change.kind === 'renameValue' ? change.from : change.value);
     }
     case 'renameDimension': return valueIn(change.from) !== undefined;
     case 'removeDimension': return valueIn(change.dimension) !== undefined;
