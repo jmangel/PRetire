@@ -216,7 +216,7 @@ Empty cells inside a split keep the split's tag when creating from a
 neighbor. Past three dimensions, more grids stop being readable; the
 library's filters handle that better. Mocked in the Compare grid view.
 
-### D. Manage tags
+### D. Manage tags (built)
 
 Rename a dimension or value everywhere it's used (e.g. "SB" to "Santa
 Barbara"), merge two values, and remove ones no scenario uses. Deferred until
@@ -230,6 +230,81 @@ there are enough tags for it to matter.
   a backup is restored. So merging is for values that are spelled
   differently ("SB" and "Santa Barbara"). The merged value keeps the
   spelling the user picks.
+
+#### D1. The plan
+
+Tags exist only on scenarios: a tag that no scenario has is already gone.
+So "remove a tag" means take it off every scenario that has it.
+
+**Where.** A "Manage tags" button in the library header opens a dialog.
+The dialog lists:
+
+- each dimension, with its values under it, and
+- the plain labels,
+
+each with the number of scenarios that have it, and a Rename and a Remove
+button.
+
+**What each action does.** Each action changes every scenario that has
+the tag, in one write to storage (`update` in `useSavedScenarios`, so it
+applies to what another tab saved too):
+
+- Rename a value ("Location: SB" to "Location: Santa Barbara"). If the new
+  value is already used in that dimension, this merges the two values. The
+  dialog says so before it saves: `"Santa Barbara" is already used by 2
+  scenarios. Rename "SB" (1 scenario) to it, so they are one value?`
+- Rename a label. If the new label is already used, the two labels become
+  one.
+- Rename a dimension ("Loc" to "Location"). If the new name is already a
+  dimension, this merges the two dimensions. If a scenario has a value in
+  both, the dialog refuses the merge and names those scenarios, so the
+  user fixes them first (John's choice).
+- Remove a value, a label or a whole dimension. The dialog asks first and
+  says how many scenarios change: `Remove "Location" from 3 scenarios?`
+- A rename that only changes case ("austin" to "Austin") changes the
+  spelling on every scenario.
+
+**Times.** Each changed scenario gets a new `tagsSavedAt`, and its
+`savedAt` stays. So a backup restore keeps the newer tags, and another tab
+keeps the scenario picked (PR #52 unpicks only when settings change).
+
+**After an action.** Filters, Group by, and the grid's Rows, Columns and
+Split by that name the old tag follow the rename. (Today a choice that
+names a tag that is gone is ignored, so nothing breaks, but the choice is
+lost.) The message under the scenario bar says what changed: `Renamed
+"SB" to "Santa Barbara" on 1 scenario.`
+
+**No undo.** The dialog asks before a merge or a remove. A backup is the
+way back.
+
+**Out of scope:** turning a label into a dimension value, or the opposite.
+
+**Steps.**
+
+1. `src/scenarioTags.ts`: pure functions `renameValue`, `renameLabel`,
+   `renameDimension`, `removeValue`, `removeLabel`, `removeDimension`
+   over a scenario's tags, and `tagCounts` for the dialog. Unit tests
+   for each, with the merge and case cases.
+2. `useSavedScenarios`: one `changeTags(change, message)` that applies a
+   change to each stored scenario, gives the changed ones a new
+   `tagsSavedAt`, and leaves the others alone.
+3. `ManageTagsDialog.tsx` and the library button. Form tests for each
+   action, the merge and remove questions, and a check that another tab's
+   picked scenario stays picked.
+4. Filters and grid choices follow a rename.
+5. Browser QA.
+
+John chose the library header for the button, and to refuse a dimension
+merge when a scenario has a value in both.
+
+Built: `ManageTagsDialog.tsx`, opened by "Manage tags" in the library
+header (shown when there are tags). The tag functions are in
+`src/scenarioTags.ts` (`applyTagChange`, `tagChangeProblem`,
+`tagMergeTarget`, `tagCounts`, `filtersAfter`, `dimensionAfter`), and
+`changeTag` in `useSavedScenarios` writes the change. A merge also gives
+the spelling the user typed to the tag it merges into, so the merged tag
+keeps that spelling. The dialog stays open after a change, so several
+changes can be made in a row, and shows what the last one did.
 
 ## Other follow-ups
 
