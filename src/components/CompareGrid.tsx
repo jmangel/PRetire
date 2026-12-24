@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Badge, Button, Form } from 'react-bootstrap';
-import { NO_VALUE, ScenarioTags, TagFilters, TagVocabulary, addTag, emptyTags, valueOf } from '../scenarioTags';
+import { NO_VALUE, ScenarioTags, TagChange, TagFilters, TagVocabulary, addTag, dimensionAfter, emptyTags, valueOf } from '../scenarioTags';
 import { wholePercent } from '../resultSummary';
 
 /** A scenario as the grid shows it. */
@@ -43,11 +43,13 @@ type Neighbor = { scenario: GridScenario; dimension: string; from: string; to: s
  * results stored with its scenarios, so nothing runs until asked: a scenario
  * without current results offers Run, which loads and runs it.
  */
-const CompareGrid = ({ scenarios, vocabulary, filters, onLoad, onCreate }: {
+const CompareGrid = ({ scenarios, vocabulary, filters, lastTagChange, onLoad, onCreate }: {
   /** The scenarios the library's filters let through. */
   scenarios: GridScenario[];
   vocabulary: TagVocabulary;
   filters: TagFilters;
+  /** The last tag change from Manage tags, so the picked dimensions follow a rename. */
+  lastTagChange?: { change: TagChange } | null;
   /** Loads a scenario into the form and runs it. */
   onLoad: (id: string) => void;
   /** Starts a new scenario for an empty cell. */
@@ -60,6 +62,16 @@ const CompareGrid = ({ scenarios, vocabulary, filters, onLoad, onCreate }: {
   const [openCell, setOpenCell] = useState<string | null>(null);
   // The empty cell a new scenario is being created for.
   const [creating, setCreating] = useState<{ row: string; column: string; split?: string } | null>(null);
+  // A renamed dimension stays picked under its new name. An open cell or a
+  // new scenario's cell may name the old tags, so they close.
+  useEffect(() => {
+    if (!lastTagChange) return;
+    const { change } = lastTagChange;
+    const after = (name?: string) => (name ? dimensionAfter(name, change) : name);
+    setPicked((current) => ({ rows: after(current.rows), columns: after(current.columns), split: after(current.split) }));
+    setOpenCell(null);
+    setCreating(null);
+  }, [lastTagChange]);
   // Until picked, and when a picked dimension goes away, use the first ones.
   const rows = picked.rows !== undefined && names.includes(picked.rows) ? picked.rows : names[0] ?? '';
   const columnChoices = names.filter((name) => name !== rows);

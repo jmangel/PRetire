@@ -1720,6 +1720,320 @@ describe('MonteCarloForm scenario library', () => {
     expect(within(library()).getByLabelText('Group by')).toBeInTheDocument();
   });
 
+  describe('Manage tags', () => {
+    const stored = () => JSON.parse(window.localStorage.getItem('pretire.savedScenarios.v1')!).scenarios;
+    const dialog = () => screen.getByRole('dialog');
+    const openManage = () => {
+      openLibrary();
+      fireEvent.click(within(library()).getByRole('button', { name: 'Manage tags' }));
+      expect(within(dialog()).getByText('Manage tags')).toBeInTheDocument();
+    };
+    const renameTo = (subject: string, text: string) => {
+      fireEvent.click(within(dialog()).getByRole('button', { name: `Rename "${subject}"` }));
+      fireEvent.change(within(dialog()).getByLabelText(`New name for "${subject}"`), { target: { value: text } });
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Save' }));
+    };
+    const tagsOf = (name: string) => stored().find((s: any) => s.name === name).tags;
+
+    test('lists each dimension, value and label with how many scenarios have it', () => {
+      sample();
+      renderForm();
+      openManage();
+      const dimensions = within(dialog()).getByLabelText('Dimensions');
+      expect(within(dimensions).getAllByRole('listitem').map((item) => item.textContent?.replace(/RenameRemove$/, ''))).toEqual([
+        'Household3 scenarios', 'Married1 scenario', 'Single2 scenarios',
+        'Location4 scenarios', 'Austin2 scenarios', 'Lisbon1 scenario', 'Santa Barbara1 scenario',
+      ]);
+      const labels = within(dialog()).getByLabelText('Tags');
+      expect(within(labels).getAllByRole('listitem').map((item) => item.textContent?.replace(/RenameRemove$/, '')))
+        .toEqual(['favorite1 scenario', 'idea1 scenario']);
+    });
+
+    test('renames a value on each scenario that has it, as a tag edit', () => {
+      sample();
+      renderForm();
+      openManage();
+      renameTo('Location: Santa Barbara', '  SB ');
+      expect(within(dialog()).getByRole('status')).toHaveTextContent('Renamed "Location: Santa Barbara" to "Location: SB" on 1 scenario.');
+      const sb = stored()[0];
+      expect(sb.tags.dimensions).toEqual({ Household: 'Single', Location: 'SB' });
+      expect(sb.savedAt).toBe('2026-10-01T00:00:00.000Z');
+      expect(sb.tagsSavedAt > sb.savedAt).toBe(true);
+      // The others aren't touched.
+      expect(stored()[1].tagsSavedAt).toBeUndefined();
+      expect(within(dialog()).getByRole('button', { name: 'Rename "Location: SB"' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Scenario SB single')).toHaveTextContent(/Location:\s*SB/);
+    });
+
+    test('a rename to a value already used asks, then merges with the spelling typed', () => {
+      sample();
+      renderForm();
+      openManage();
+      renameTo('Location: Lisbon', 'austin');
+      expect(within(dialog()).getByText(
+        '"Location: Austin" is already used by 2 scenarios. Rename "Location: Lisbon" (1 scenario) to it, so they are one value?'
+      )).toBeInTheDocument();
+      expect(tagsOf('Lisbon idea').dimensions.Location).toBe('Lisbon');
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Merge' }));
+      expect(within(dialog()).getByRole('status')).toHaveTextContent('Merged "Location: Lisbon" into "Location: austin" on 1 scenario.');
+      expect(['Lisbon idea', 'Austin married', 'Austin single'].map((name) => tagsOf(name).dimensions.Location))
+        .toEqual(['austin', 'austin', 'austin']);
+    });
+
+    test('merges two dimensions, but not when a scenario has a value for both', () => {
+      seed([
+        ['A', { Loc: 'SB' }],
+        ['B', { Location: 'Austin' }],
+        ['C', { Loc: 'Goleta', Location: 'Goleta' }],
+      ]);
+      renderForm();
+      openManage();
+      renameTo('Loc', 'Location');
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent(
+          'Can\'t merge "Loc" into "Location": this scenario has a value for both: "C". Remove one of the values from it first.'
+      );
+      expect(tagsOf('A').dimensions).toEqual({ Loc: 'SB' });
+
+      // With C's "Loc" removed, the merge goes ahead after a question.
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove "Loc: Goleta"' }));
+      expect(within(dialog()).getByText('Remove "Loc: Goleta" from 1 scenario?')).toBeInTheDocument();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove' }));
+      renameTo('Loc', 'Location');
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Merge' }));
+      expect(within(dialog()).getByRole('status')).toHaveTextContent('Merged "Loc" into "Location" on 1 scenario.');
+      expect(['A', 'B', 'C'].map((name) => tagsOf(name).dimensions)).toEqual([
+        { Location: 'SB' }, { Location: 'Austin' }, { Location: 'Goleta' },
+      ]);
+    });
+
+    test('removing asks first, and Cancel changes nothing', () => {
+      sample();
+      renderForm();
+      openManage();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove "Location"' }));
+      expect(within(dialog()).getByText('Remove "Location" from 4 scenarios?')).toBeInTheDocument();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
+      expect(tagsOf('Austin married').dimensions.Location).toBe('Austin');
+
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove "Location"' }));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove' }));
+      expect(within(dialog()).getByRole('status')).toHaveTextContent('Removed "Location" from 4 scenarios.');
+      expect(stored().map((s: any) => s.tags?.dimensions)).toEqual([
+        { Household: 'Single' }, { Household: 'Married' }, { Household: 'Single' }, {}, undefined,
+      ]);
+      // A scenario left with no tags keeps none.
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove "idea"' }));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove' }));
+      expect(tagsOf('Lisbon idea')).toBeUndefined();
+    });
+
+    test('refuses an empty name or a colon, and says why', () => {
+      sample();
+      renderForm();
+      openManage();
+      renameTo('idea', ' ');
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent('Type a new name.');
+      fireEvent.change(within(dialog()).getByLabelText('New name for "idea"'), { target: { value: 'a: b' } });
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Save' }));
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent("A name can't have a colon.");
+      expect(tagsOf('Lisbon idea').labels).toEqual(['idea']);
+    });
+
+    test('filters and Group by follow a rename', () => {
+      sample();
+      renderForm();
+      openLibrary();
+      toggleFilter('Location', 'Austin');
+      fireEvent.change(within(library()).getByLabelText('Group by'), { target: { value: 'Location' } });
+      fireEvent.click(within(library()).getByRole('button', { name: 'Manage tags' }));
+      renameTo('Location: Austin', 'ATX');
+      renameTo('Location', 'City');
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Done' }));
+      expect(shownNames()).toEqual(['Austin married', 'Austin single']);
+      expect(within(library()).getByRole('button', { name: 'Filter by City: ATX' })).toBeInTheDocument();
+      expect((within(library()).getByLabelText('Group by') as HTMLSelectElement).value).toBe('City');
+      expect(groupHeadings()).toEqual([]);
+      expect(within(library()).getByText('City: ATX', { selector: 'div' })).toBeInTheDocument();
+    });
+
+    test('typing again closes an open Merge question', () => {
+      sample();
+      renderForm();
+      openManage();
+      renameTo('Location: Lisbon', 'austin');
+      expect(within(dialog()).getByRole('button', { name: 'Merge' })).toBeInTheDocument();
+      fireEvent.change(within(dialog()).getByLabelText('New name for "Location: Lisbon"'), { target: { value: 'Porto' } });
+      expect(within(dialog()).queryByRole('button', { name: 'Merge' })).toBeNull();
+    });
+
+    test('a label filter keeps its value when another tab respells it', () => {
+      sample();
+      renderForm();
+      openLibrary();
+      toggleFilter('Tag', 'idea');
+      expect(shownNames()).toEqual(['Lisbon idea']);
+      const list = stored().map((s: any) => (s.name === 'Lisbon idea' ? { ...s, tags: { ...s.tags, labels: ['Idea'] } } : s));
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: list }));
+      fireEvent(window, new StorageEvent('storage', { key: 'pretire.savedScenarios.v1' }));
+      expect(shownNames()).toEqual(['Lisbon idea']);
+    });
+
+    test('a filter keeps its value when a merge respells it', () => {
+      seed([['A', { Location: 'Austin' }], ['B', { Loc: 'austin' }], ['C', { Loc: 'Lisbon' }]]);
+      renderForm();
+      openLibrary();
+      toggleFilter('Loc', 'austin');
+      expect(shownNames()).toEqual(['B']);
+      fireEvent.click(within(library()).getByRole('button', { name: 'Manage tags' }));
+      renameTo('Loc', 'Location');
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Merge' }));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Done' }));
+      expect(tagsOf('B').dimensions).toEqual({ Location: 'Austin' });
+      expect(shownNames()).toEqual(['A', 'B']);
+      expect(within(library()).getByRole('button', { name: 'Filter by Location: Austin' })).toBeInTheDocument();
+    });
+
+    test('the compare grid keeps renamed dimensions picked', () => {
+      seed([
+        ['A', { Household: 'Single', Location: 'Austin', Age: '60' }],
+        ['B', { Household: 'Married', Location: 'Lisbon', Age: '65' }],
+      ]);
+      renderForm();
+      openLibrary();
+      const choice = (label: string) => (within(library()).getByLabelText(label) as HTMLSelectElement).value;
+      fireEvent.click(within(library()).getByRole('button', { name: 'Compare' }));
+      fireEvent.change(within(library()).getByLabelText('Rows'), { target: { value: 'Location' } });
+      fireEvent.change(within(library()).getByLabelText('Columns'), { target: { value: 'Age' } });
+      fireEvent.change(within(library()).getByLabelText('Split by'), { target: { value: 'Household' } });
+      fireEvent.click(within(library()).getByRole('button', { name: 'Manage tags' }));
+      // New names that sort after the others, so the grid's first-choice
+      // fallback would pick something else.
+      renameTo('Location', 'Zone');
+      renameTo('Household', 'Xhousehold');
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Done' }));
+      expect([choice('Rows'), choice('Columns'), choice('Split by')]).toEqual(['Zone', 'Age', 'Xhousehold']);
+    });
+
+    test("a change applies to what's stored, and asks again if another tab changed the tags", () => {
+      sample();
+      renderForm();
+      openManage();
+      // Another tab saves two more scenarios, and no storage event comes here.
+      const list = stored();
+      const extra = (id: string, name: string, location: string) => ({
+        ...list[1], id, name, tags: { dimensions: { Location: location }, labels: [] },
+      });
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({
+        scenarios: [...list, extra('x1', 'Other Austin', 'Austin'), extra('x2', 'Other ATX', 'ATX')],
+      }));
+
+      // The dialog showed "Austin" on 2 scenarios, and "ATX" as a new value.
+      renameTo('Location: Austin', 'ATX');
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent(
+        'Another tab changed these tags. The list now shows them; check it and try again.'
+      );
+      expect(tagsOf('Austin married').dimensions.Location).toBe('Austin');
+      expect(within(dialog()).getByRole('button', { name: 'Rename "Location: ATX"' })).toBeInTheDocument();
+
+      // The rename field stays open. Now it's a merge, with the stored counts.
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Save' }));
+      expect(within(dialog()).getByText(
+        '"Location: ATX" is already used by 1 scenario. Rename "Location: Austin" (3 scenarios) to it, so they are one value?'
+      )).toBeInTheDocument();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Merge' }));
+      expect(['Austin married', 'Austin single', 'Other Austin', 'Other ATX'].map((name) => tagsOf(name).dimensions.Location))
+        .toEqual(['ATX', 'ATX', 'ATX', 'ATX']);
+      expect(stored()).toHaveLength(7);
+    });
+
+    test('a scenario whose spelling a merge changes gets a new tag time too', () => {
+      seed([['A', { Loc: 'sb' }], ['B', { Location: 'SB' }]]);
+      renderForm();
+      openManage();
+      renameTo('Loc', 'Location');
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Merge' }));
+      const [a, b] = stored();
+      expect([a.tags.dimensions, b.tags.dimensions]).toEqual([{ Location: 'sb' }, { Location: 'sb' }]);
+      expect(b.tagsSavedAt > b.savedAt).toBe(true);
+    });
+
+    test('asks again when only the count, or only the merge, changed in storage', () => {
+      sample();
+      renderForm();
+      openManage();
+      const storeWithoutEvent = (change: (list: any[]) => any[]) =>
+        window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: change(stored()) }));
+      const refused = 'Another tab changed these tags. The list now shows them; check it and try again.';
+
+      // Count only: another scenario now has "favorite" too.
+      storeWithoutEvent((list) => list.map((s, i) => (i === 1 ? { ...s, tags: { ...s.tags, labels: ['favorite'] } } : s)));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove "favorite"' }));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove' }));
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent(refused);
+      expect(stored().filter((s: any) => s.tags?.labels.includes('favorite'))).toHaveLength(2);
+
+      // Merge only: another scenario now has "Location: Porto".
+      storeWithoutEvent((list) => list.map((s, i) => (i === 1 ? { ...s, tags: { ...s.tags, dimensions: { Location: 'Porto' } } } : s)));
+      renameTo('Location: Lisbon', 'Porto');
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent(refused);
+      expect(tagsOf('Lisbon idea').dimensions.Location).toBe('Lisbon');
+    });
+
+    test('checks a dimension merge again against storage when it is made', () => {
+      seed([['A', { Loc: 'SB' }], ['B', { Location: 'Austin' }]]);
+      renderForm();
+      openManage();
+      renameTo('Loc', 'Location');
+      expect(within(dialog()).getByRole('button', { name: 'Merge' })).toBeInTheDocument();
+      // Another tab gives A a "Location" value too, and no storage event comes here.
+      const list = stored();
+      list[0] = { ...list[0], tags: { dimensions: { Loc: 'SB', Location: 'Goleta' }, labels: [] } };
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: list }));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Merge' }));
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent('Can\'t merge "Loc" into "Location": this scenario has a value for both: "A".');
+      expect([tagsOf('A').dimensions, tagsOf('B').dimensions]).toEqual([{ Loc: 'SB', Location: 'Goleta' }, { Location: 'Austin' }]);
+    });
+
+    test('says why at the top when the tag is gone from storage', () => {
+      sample();
+      renderForm();
+      openManage();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove "idea"' }));
+      const list = stored().map((s: any) => (s.name === 'Lisbon idea' ? { ...s, tags: { ...s.tags, labels: [] } } : s));
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: list }));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove' }));
+      expect(within(dialog()).queryByRole('button', { name: 'Remove "idea"' })).toBeNull();
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent('Another tab changed these tags.');
+    });
+
+    test('an open question shows the count as it is now', () => {
+      sample();
+      renderForm();
+      openManage();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove "favorite"' }));
+      expect(within(dialog()).getByText('Remove "favorite" from 1 scenario?')).toBeInTheDocument();
+      const list = stored();
+      list[1] = { ...list[1], tags: { ...list[1].tags, labels: ['favorite'] } };
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: list }));
+      fireEvent(window, new StorageEvent('storage', { key: 'pretire.savedScenarios.v1' }));
+      expect(within(dialog()).getByText('Remove "favorite" from 2 scenarios?')).toBeInTheDocument();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove' }));
+      expect(within(dialog()).getByRole('status')).toHaveTextContent('Removed "favorite" from 2 scenarios.');
+    });
+
+    test('keeps the picked scenario picked', () => {
+      sample();
+      renderForm();
+      fireEvent.change(screen.getByLabelText('Saved scenarios'), { target: { value: 's1' } });
+      openManage();
+      renameTo('Household: Married', 'Wed');
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Done' }));
+      expect((screen.getByLabelText('Saved scenarios') as HTMLSelectElement).selectedOptions[0].text).toBe('Austin married');
+      expect(screen.getByLabelText('Tags of Austin married')).toHaveTextContent('Household: Wed');
+    });
+  });
+
   test('with nothing saved, says how to start', () => {
     renderForm();
     openLibrary();

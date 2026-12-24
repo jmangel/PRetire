@@ -3,16 +3,23 @@ import { Badge, Button, ButtonGroup, Card, Dropdown, Form } from 'react-bootstra
 import {
   NO_VALUE,
   ScenarioGroup,
+  ConfirmedTagChange,
   ScenarioTags,
+  TagChange,
+  TagChangeResult,
   TagFilters,
   TagVocabulary,
+  dimensionAfter,
+  spellingIn,
   emptyFilters,
+  filtersAfter,
   filtersInUse,
   groupByDimensions,
   matchesFilters,
 } from '../scenarioTags';
 import { TagChips } from './TagEditor';
 import CompareGrid, { CreateStart, GridScenario } from './CompareGrid';
+import ManageTagsDialog from './ManageTagsDialog';
 
 type LibraryScenario = { id: string; name: string; tags?: ScenarioTags };
 
@@ -61,7 +68,7 @@ const FilterChip = ({ label, values, picked, onChange }: {
  * dimensions. There are no folders: the grouping is picked per view and can
  * be flipped, so no dimension has to be the "top level".
  */
-const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, onEditTags, onCreate }: {
+const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, onEditTags, onCreate, onChangeTag }: {
   scenarios: LibraryScenario[];
   /** A scenario's last run's results, if any, worked out as the library renders. */
   resultOf: (id: string) => LibraryResult | undefined;
@@ -71,10 +78,27 @@ const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, 
   onEditTags: (id: string) => void;
   /** Starts a new scenario for an empty cell of the compare grid. */
   onCreate: (start: CreateStart) => void;
+  /** Renames or removes a tag on every scenario; returns what it did, or why it couldn't. */
+  onChangeTag: (change: TagChange, confirmed: ConfirmedTagChange) => TagChangeResult;
 }) => {
   const [filters, setFilters] = useState<TagFilters>(emptyFilters());
   const [groupBy, setGroupBy] = useState<[string, string]>(['', '']);
   const [view, setView] = useState<'list' | 'compare'>('list');
+  const [managing, setManaging] = useState(false);
+  // The last tag change, for the compare grid's choices to follow. A new
+  // object each time, so the same change twice still reaches the grid.
+  const [lastTagChange, setLastTagChange] = useState<{ change: TagChange } | null>(null);
+
+  // Filters and groupings that name a renamed tag follow it.
+  const changeTag = (change: TagChange, confirmed: ConfirmedTagChange) => {
+    const result = onChangeTag(change, confirmed);
+    if ('message' in result) {
+      setFilters((current) => filtersAfter(current, change));
+      setGroupBy(([first, second]) => [dimensionAfter(first, change), dimensionAfter(second, change)]);
+      setLastTagChange({ change });
+    }
+    return result;
+  };
 
   const dimensionNames = vocabulary.dimensions.map((d) => d.name);
   const hasNoValue = (dimension: string) => scenarios.some((s) => !s.tags?.dimensions[dimension]);
@@ -84,14 +108,18 @@ const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, 
   ];
 
   // Filters and groupings for dimensions or values that no longer exist (a
-  // tag was edited away, or another tab changed things) are ignored.
+  // tag was edited away, or another tab changed things) are ignored. A
+  // value spelled another way (case aside), as a merge can leave it, takes
+  // the spelling the tags have now.
+  const known = (values: string[], picked: string[]) =>
+    picked.map((v) => spellingIn(values, v)).filter((v, i, all): v is string => v !== undefined && all.indexOf(v) === i);
   const activeFilters: TagFilters = {
     dimensions: Object.fromEntries(
       Object.entries(filters.dimensions)
         .filter(([dimension]) => dimensionNames.includes(dimension))
-        .map(([dimension, values]) => [dimension, values.filter((v) => filterValues(dimension).includes(v))])
+        .map(([dimension, values]) => [dimension, known(filterValues(dimension), values)])
     ),
-    labels: filters.labels.filter((label) => vocabulary.labels.includes(label)),
+    labels: known(vocabulary.labels, filters.labels),
   };
   const levels = groupBy.filter((d, i) => d && dimensionNames.includes(d) && groupBy.indexOf(d) === i);
 
@@ -175,6 +203,9 @@ const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, 
         {filtersInUse(activeFilters) && (
           <Button size="sm" variant="link" onClick={() => setFilters(emptyFilters())}>Clear filters</Button>
         )}
+        {(vocabulary.dimensions.length > 0 || vocabulary.labels.length > 0) && (
+          <Button size="sm" variant="outline-secondary" onClick={() => setManaging(true)}>Manage tags</Button>
+        )}
         <ButtonGroup size="sm" className="ms-md-auto" aria-label="Library view">
           <Button variant={view === 'list' ? 'primary' : 'outline-primary'} aria-pressed={view === 'list'} onClick={() => setView('list')}>
             List
@@ -235,6 +266,7 @@ const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, 
                 scenarios={shown.map((s) => ({ ...s, result: resultOf(s.id) }))}
                 vocabulary={vocabulary}
                 filters={activeFilters}
+                lastTagChange={lastTagChange}
                 onLoad={onLoad}
                 onCreate={onCreate}
               />
@@ -246,6 +278,7 @@ const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, 
           </>
         )}
       </Card.Body>
+      {managing && <ManageTagsDialog scenarios={scenarios} onChange={changeTag} onClose={() => setManaging(false)} />}
     </Card>
   );
 };
