@@ -30,7 +30,7 @@ import {
 } from '../calculators/Settings';
 import ScenarioTagsDialog from './ScenarioTagsDialog';
 import ScenarioLibrary from './ScenarioLibrary';
-import { describeDifferences } from '../settingsDifferences';
+import { describeDifferences, sameSettings } from '../settingsDifferences';
 import { scenariosFromBackup } from '../savedScenarios';
 import { downloadJson, useSavedScenarios } from './useSavedScenarios';
 import { describeSummary, describeSummaryShort, outOfDate } from '../resultSummary';
@@ -646,6 +646,7 @@ const MonteCarloForm = ({
       setImportError(message);
     },
     describeDifferences,
+    sameSettings,
     summaryFor: lastRun.summaryFor,
   });
 

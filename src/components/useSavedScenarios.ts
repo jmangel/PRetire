@@ -51,6 +51,8 @@ const describeRestore = (
     : `Nothing to restore from ${fileName}: it has no saved scenarios.`;
 };
 
+const changedElsewhere = (name: string) =>
+  `"${name}" was saved with other settings in another tab, so it isn't picked anymore. The form keeps your settings. To load the new settings, pick it again.`;
 const deletedElsewhere = (name: string) => `"${name}" was deleted in another tab, so its tags weren't saved.`;
 
 const STORAGE_REFUSED = "Couldn't save: this browser is blocking or out of storage for this site.";
@@ -72,9 +74,14 @@ export type ScenarioFormHooks<Settings> = {
   showError: (message: string) => void;
   /** How two scenarios' settings differ, in words. */
   describeDifferences: (a: Settings, b: Settings) => string[];
+  /** Whether two scenarios' settings are the same, field for field. */
+  sameSettings: (a: Settings, b: Settings) => boolean;
   /** The summary of the results on the page, if they came from these settings. */
   summaryFor: (settings: Settings) => ResultSummary | undefined;
 };
+
+/** The settings of the picked scenario that this tab has, and their save time. */
+type PickedCopy<Settings> = { savedAt: string; settings: Settings };
 
 /** A message about the last thing done with the scenario bar, shown right under it. */
 export type ScenarioNotice = { text: string; isError: boolean };
@@ -91,6 +98,22 @@ export const useSavedScenarios = <Settings,>(
 ) => {
   const [saved, setSaved] = useState<SavedScenarios<Settings>>(() => loadScenarios(isSettings));
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // The picked scenario's settings and their time when this tab last
+  // loaded or saved it. If the stored time changes without this tab,
+  // another tab saved (or restored a backup) for it.
+  const [pickedCopy, setPickedCopy] = useState<PickedCopy<Settings> | null>(null);
+  const pick = (id: string | null, copy: PickedCopy<Settings> | null = null) => {
+    setSelectedId(id);
+    setPickedCopy(copy);
+  };
+  const copyOf = ({ savedAt, settings }: SavedScenario<Settings>): PickedCopy<Settings> => ({ savedAt, settings });
+  // Whether another tab saved other settings for the picked scenario than
+  // the ones this tab has. A save there with the same settings (or a
+  // restore of them) only moves the time.
+  const changedSincePicked = (stored: SavedScenario<Settings>) =>
+    !!pickedCopy &&
+    stored.savedAt !== pickedCopy.savedAt &&
+    !form.sameSettings(pickedCopy.settings, stored.settings);
   const [notice, setNotice] = useState<ScenarioNotice | null>(null);
   const [dialog, setDialog] = useState<ScenarioDialogMode | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -135,6 +158,24 @@ export const useSavedScenarios = <Settings,>(
   };
 
   const selected = saved.scenarios.find((scenario) => scenario.id === selectedId);
+
+  // Another tab saved other settings for the picked scenario. If it stays
+  // picked, a Save here writes this tab's older settings over them, so it
+  // is unpicked. The form isn't changed, so nothing typed here is lost.
+  // If only the time moved, it stays picked with the new time.
+  const moved = !!selected && !!pickedCopy && selected.savedAt !== pickedCopy.savedAt;
+  const stale = moved && changedSincePicked(selected);
+  useEffect(() => {
+    if (!moved || !selected) return;
+    if (!stale) {
+      setPickedCopy({ savedAt: selected.savedAt, settings: selected.settings });
+      return;
+    }
+    setSelectedId(null);
+    setPickedCopy(null);
+    setNotice({ text: changedElsewhere(selected.name), isError: true });
+  }, [moved, stale, selected]);
+
   const vocabulary = useMemo(() => tagVocabulary(saved.scenarios), [saved.scenarios]);
 
   // Start from the picked scenario's tags, so "the same plan but married" is one change.
@@ -184,8 +225,8 @@ export const useSavedScenarios = <Settings,>(
   };
 
   const select = (id: string | null) => {
-    setSelectedId(id);
     const scenario = saved.scenarios.find((candidate) => candidate.id === id);
+    pick(id, scenario ? copyOf(scenario) : null);
     if (!scenario) return;
     form.loadScenario(scenario);
     tell(`Loaded "${scenario.name}".`);
@@ -194,6 +235,17 @@ export const useSavedScenarios = <Settings,>(
   const save = () => {
     const settings = form.readSettings();
     if (!selected || !settings) return;
+    // The check above runs when the browser says another tab changed the
+    // scenarios. A tab can miss that (for example, a page the browser kept
+    // and showed again on Back), so check what's stored now too.
+    const latest = loadScenarios(isSettings);
+    const storedCopy = latest.scenarios.find((scenario) => scenario.id === selected.id);
+    if (storedCopy && changedSincePicked(storedCopy)) {
+      setSaved(latest);
+      pick(null);
+      warn(changedElsewhere(storedCopy.name));
+      return;
+    }
     const savedAt = new Date().toISOString();
     // The results on the page go with the settings only if they came from them.
     const summary = form.summaryFor(settings);
@@ -210,7 +262,9 @@ export const useSavedScenarios = <Settings,>(
         ? current.scenarios.map((scenario) => (scenario.id === selected.id ? withSettings(scenario) : scenario))
         : [...current.scenarios, withSettings(selected)],
     }));
-    if (stored) tell(`Saved "${selected.name}".`);
+    if (!stored) return;
+    setPickedCopy({ savedAt, settings });
+    tell(`Saved "${selected.name}".`);
   };
 
   const saveAs = (name: string, tags?: ScenarioTags) => {
@@ -229,7 +283,7 @@ export const useSavedScenarios = <Settings,>(
     if (!stored) return;
     setDialog(null);
     requestPersistentStorage();
-    setSelectedId(created.id);
+    pick(created.id, copyOf(created));
     form.onNamed(name);
     tell(`Saved "${name}".`);
   };
@@ -300,7 +354,7 @@ export const useSavedScenarios = <Settings,>(
       scenarios: current.scenarios.filter((scenario) => scenario.id !== selected.id),
     }));
     if (!stored) return;
-    setSelectedId(null);
+    pick(null);
     form.onDeleted(selected.name);
     tell(`Deleted "${selected.name}".`);
   };
@@ -339,7 +393,7 @@ export const useSavedScenarios = <Settings,>(
       return result.saved;
     }, form.showError);
     if (!stored || !result) return;
-    if (replacedPicked) setSelectedId(null);
+    if (replacedPicked) pick(null);
     form.showMessage(
       describeRestore(result, fileName, leftOut) +
         (replacedPicked

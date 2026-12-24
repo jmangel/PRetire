@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { MonteCarloSettings, SavedSettings, hasKnownSettingsVersion, migrateSettings, settingsProblem, withMilestoneDates } from './Settings';
+import { MonteCarloSettings, SavedSettings, hasKnownSettingsVersion, migrateSettings, settingsProblem, switchOn, withMilestoneDates } from './Settings';
 
 const job = (fields: Record<string, unknown>) => ({
   name: '',
@@ -77,6 +77,43 @@ describe('migrateSettings', () => {
   test('refuses a version it does not know', () => {
     expect(() => migrateSettings(settingsWith([], { version: 3 }))).toThrow('Unknown settings version: 3');
     expect(() => migrateSettings(settingsWith([], { version: '2' }))).toThrow('Unknown settings version: "2"');
+  });
+
+  describe('switches saved as text', () => {
+    test('empty, "false", "off", "no" and "0" mean off; other text means on', () => {
+      expect([true, 'on', 'true', 'TRUE', 'yes', '1'].map(switchOn)).toEqual([true, true, true, true, true, true]);
+      expect([false, '', 'false', ' False ', 'off', 'no', '0', undefined, null].map(switchOn)).toEqual(
+        [false, false, false, false, false, false, false, false, false]
+      );
+    });
+
+    test('an income\'s "Adjust for inflation" text becomes true or false, in any version', () => {
+      const version2 = settingsWith(
+        [
+          { name: 'A', postTaxAnnualIncome: '1', adjustForInflation: 'false', startDate: '', end: { kind: 'never' } },
+          { name: 'B', postTaxAnnualIncome: '1', adjustForInflation: 'on', startDate: '', end: { kind: 'never' } },
+        ],
+        { version: 2, retirement: { mode: 'ready', confidence: '85', date: '', noLaterThan: '' } }
+      );
+      expect(migrateSettings(version2).jobs.map((row) => row.adjustForInflation)).toEqual([false, true]);
+
+      const old = version1([
+        job({ adjustForInflation: 'false', atRetirement: 'unaffected' }),
+        job({ adjustForInflation: '', atRetirement: 'unaffected' }),
+        job({ adjustForInflation: 'on', atRetirement: 'unaffected' }),
+      ]);
+      expect(migrateSettings(old).jobs.map((row) => row.adjustForInflation)).toEqual([false, false, true]);
+    });
+
+    test('a version 1 life event\'s "At retirement" text "false" keeps its date', () => {
+      const migrated = migrateSettings(version1([], {
+        life_events: [
+          { name: 'A', date: '2035-09-01', balanceChange: '0', monthlyExpensesChange: '0', atRetirement: 'false' },
+          { name: 'B', date: '', balanceChange: '0', monthlyExpensesChange: '0', atRetirement: 'on' },
+        ],
+      }));
+      expect(migrated.life_events.map((row) => row.on)).toEqual([{ kind: 'date', date: '2035-09-01' }, { kind: 'retirement' }]);
+    });
   });
 
   describe('version 1 to version 2', () => {

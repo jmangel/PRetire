@@ -366,6 +366,23 @@ describe('MonteCarloForm settings export and import', () => {
     );
   });
 
+  test('an inflation switch saved as the text "false" imports as off', async () => {
+    const readExport = captureExport();
+    const { form, all } = renderForm();
+    fireEvent.click(screen.getByText('Add job'));
+    await waitFor(() => expect(all('adjustForInflation')).toHaveLength(2));
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+
+    importSettings(form, {
+      ...settings,
+      jobs: [{ ...settings.jobs[0], adjustForInflation: 'false' }, { ...settings.jobs[1], adjustForInflation: 'on' }],
+    });
+    await waitFor(() =>
+      expect(all('adjustForInflation').map((input) => input.checked)).toEqual([false, true])
+    );
+  });
+
   test('when each income ends survives exporting and importing', async () => {
     const readExport = captureExport();
     const { form, all } = renderForm();
@@ -850,6 +867,103 @@ describe('MonteCarloForm saved scenarios', () => {
 
     otherTabWrites([otherTabScenario('other', 'From the other tab')]);
     expect(optionNames()).toEqual(['From the other tab']);
+    expect(scenarioSelect().value).toBe('');
+  });
+
+  test('unpicks the scenario when another tab saves other settings for it, and keeps the form', () => {
+    const { form } = renderForm();
+    saveAs('Mine');
+    fireEvent.change(field(form, 'startingBalance'), { target: { value: '777' } });
+    const otherTabWrites = (change: (scenario: any) => any) => {
+      const stored = JSON.parse(window.localStorage.getItem('pretire.savedScenarios.v1')!);
+      window.localStorage.setItem(
+        'pretire.savedScenarios.v1',
+        JSON.stringify({ ...stored, scenarios: stored.scenarios.map(change) })
+      );
+      fireEvent(window, new StorageEvent('storage', { key: 'pretire.savedScenarios.v1' }));
+    };
+
+    // New tags or a new name from another tab keep it picked.
+    otherTabWrites((scenario) => ({
+      ...scenario,
+      name: 'Mine too',
+      tags: { dimensions: { Household: 'Married' }, labels: [] },
+      tagsSavedAt: '2099-01-01T00:00:00.000Z',
+    }));
+    expect(scenarioSelect().selectedOptions[0].text).toBe('Mine too');
+
+    // New settings from another tab (a Save there, or a restore) unpick it.
+    otherTabWrites((scenario) => ({
+      ...scenario,
+      savedAt: '2099-01-01T00:00:00.000Z',
+      settings: { ...scenario.settings, startingBalance: '5' },
+    }));
+    expect(scenarioSelect().value).toBe('');
+    expect(screen.getByText(/"Mine too" was saved with other settings in another tab/)).toBeInTheDocument();
+    expect(field(form, 'startingBalance').value).toBe('777');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    // Picking it again loads the new settings and keeps it picked.
+    fireEvent.change(scenarioSelect(), { target: { value: scenarioSelect().options[1].value } });
+    expect(field(form, 'startingBalance').value).toBe('5');
+    expect(scenarioSelect().selectedOptions[0].text).toBe('Mine too');
+  });
+
+  test('keeps the scenario picked when another tab saves it with the same settings', () => {
+    const { form } = renderForm();
+    saveAs('Mine');
+    const stored = JSON.parse(window.localStorage.getItem('pretire.savedScenarios.v1')!);
+    stored.scenarios[0].savedAt = '2099-01-01T00:00:00.000Z';
+    window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify(stored));
+    fireEvent(window, new StorageEvent('storage', { key: 'pretire.savedScenarios.v1' }));
+    expect(scenarioSelect().selectedOptions[0].text).toBe('Mine');
+    expect(screen.queryByText(/was saved with other settings in another tab/)).toBeNull();
+
+    // A Save here then works as usual.
+    fireEvent.change(field(form, 'startingBalance'), { target: { value: '42' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const [saved] = JSON.parse(window.localStorage.getItem('pretire.savedScenarios.v1')!).scenarios;
+    expect(saved.settings.startingBalance).toBe('42');
+    expect(screen.getByRole('status')).toHaveTextContent('Saved "Mine".');
+  });
+
+  test("Save doesn't write over other settings another tab saved, even if this tab didn't hear of them", () => {
+    const { form } = renderForm();
+    saveAs('Mine');
+    // Another tab saves other settings, and no storage event comes here.
+    const stored = JSON.parse(window.localStorage.getItem('pretire.savedScenarios.v1')!);
+    stored.scenarios[0] = {
+      ...stored.scenarios[0],
+      savedAt: '2099-01-01T00:00:00.000Z',
+      settings: { ...stored.scenarios[0].settings, startingBalance: '5' },
+    };
+    window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify(stored));
+
+    fireEvent.change(field(form, 'startingBalance'), { target: { value: '42' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const [kept] = JSON.parse(window.localStorage.getItem('pretire.savedScenarios.v1')!).scenarios;
+    expect(kept.settings.startingBalance).toBe('5');
+    expect(scenarioSelect().value).toBe('');
+    expect(screen.getByText(/"Mine" was saved with other settings in another tab/)).toBeInTheDocument();
+    expect(field(form, 'startingBalance').value).toBe('42');
+  });
+
+  test('a change another tab saved counts even if the form would not show it', () => {
+    renderForm();
+    saveAs('Mine');
+    const stored = JSON.parse(window.localStorage.getItem('pretire.savedScenarios.v1')!);
+    expect(stored.scenarios[0].settings.retirement.mode).toBe('ready');
+    // A retirement date is kept, but hidden while the plan retires when ready.
+    stored.scenarios[0] = {
+      ...stored.scenarios[0],
+      savedAt: '2099-01-01T00:00:00.000Z',
+      settings: { ...stored.scenarios[0].settings, retirement: { ...stored.scenarios[0].settings.retirement, date: '2040-01-01' } },
+    };
+    window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify(stored));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const [kept] = JSON.parse(window.localStorage.getItem('pretire.savedScenarios.v1')!).scenarios;
+    expect(kept.settings.retirement.date).toBe('2040-01-01');
     expect(scenarioSelect().value).toBe('');
   });
 
