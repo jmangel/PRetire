@@ -1,4 +1,5 @@
 import { MonteCarloSettings, SavedSettings, migrateSettings, withMilestoneDates } from './calculators/Settings';
+import { canonicalJson } from './resultSummary';
 
 const dollars = (text: string) => {
   const value = Number(text);
@@ -38,6 +39,15 @@ const retireWhen = ({ retirement }: Pick<MonteCarloSettings, 'retirement'>) => {
   if (retirement.mode === 'date') return `on ${retirement.date || 'a date not set yet'}`;
   return 'when ready';
 };
+
+/**
+ * Whether two scenarios' settings are the same, field for field (after
+ * bringing older files up to date). Unlike describeDifferences, which says
+ * what a person would see, this also sees a row moved to a milestone with
+ * the same date, spaces around a value, and fields the form hides.
+ */
+export const sameSettings = (a: SavedSettings, b: SavedSettings): boolean =>
+  canonicalJson(migrateSettings(a)) === canonicalJson(migrateSettings(b));
 
 /**
  * The settings that differ between two scenarios, in words, for telling

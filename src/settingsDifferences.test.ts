@@ -1,4 +1,4 @@
-import { describeDifferences } from './settingsDifferences';
+import { describeDifferences, sameSettings } from './settingsDifferences';
 import type { MonteCarloSettings, SavedSettings } from './calculators/Settings';
 
 const base: MonteCarloSettings = {
@@ -123,5 +123,33 @@ describe('describeDifferences', () => {
       'Asset allocation: same number, different details',
       'Inflation: 3% ± 1% vs 2.5% ± 1%',
     ]);
+  });
+});
+
+describe('sameSettings', () => {
+  test('the same settings, with keys in another order', () => {
+    const reordered = Object.fromEntries(Object.entries(base).reverse()) as unknown as MonteCarloSettings;
+    expect(sameSettings(base, reordered)).toBe(true);
+  });
+
+  test('a switch saved as "on" is the same as true', () => {
+    const withText = { ...base, jobs: [{ ...base.jobs[0], adjustForInflation: 'on' }] } as unknown as SavedSettings;
+    expect(sameSettings(base, withText)).toBe(true);
+  });
+
+  test('sees changes that describeDifferences leaves out', () => {
+    const onMilestone: MonteCarloSettings = {
+      ...base,
+      milestones: [{ id: 'm1', name: 'Alex retires', date: '2040-01-01' }],
+      jobs: [{ ...base.jobs[0], end: { kind: 'milestone', id: 'm1' } }],
+    };
+    const onDate: MonteCarloSettings = { ...onMilestone, jobs: [{ ...base.jobs[0], end: { kind: 'date', date: '2040-01-01' } }] };
+    const hiddenDate = retiring({ date: '2040-01-01' });
+    const spaces = { ...base, startingBalance: ' 1000000 ' };
+    const changes: Array<[MonteCarloSettings, MonteCarloSettings]> = [[onMilestone, onDate], [base, hiddenDate], [base, spaces]];
+    changes.forEach(([a, b]) => {
+      expect(describeDifferences(a, b)).toEqual([]);
+      expect(sameSettings(a, b)).toBe(false);
+    });
   });
 });

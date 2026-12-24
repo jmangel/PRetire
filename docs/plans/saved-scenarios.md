@@ -262,6 +262,27 @@ there are enough tags for it to matter.
   restored ones. The fix: when the stored scenario changes in another tab,
   unpick it (or reload its settings) in this tab. This problem was there
   before `tagsSavedAt`.
+  Built: each tab keeps the picked scenario's settings, and their time,
+  from when it loaded or saved it. The browser tells every other tab when
+  the stored scenarios change (the `storage` event), and each tab reloads
+  its list. If the picked scenario's settings time is then different and
+  its settings are different, another tab saved other settings for it (a
+  Save there, or a restore), so this tab unpicks it and says why. The form
+  keeps its values, so nothing typed is lost; to load the new settings,
+  pick the scenario again. If only the time changed (a Save with no
+  changes), it stays picked. New tags or a new name from another tab don't
+  change the settings time, so the scenario stays picked. Save also does
+  the same check on what's stored, so a tab that missed the event (for
+  example, a page the browser shows again on Back) can't write over the
+  newer settings either.
+- Read a switch saved as text "false" as off. Switches are saved as true or
+  false, but older files have "on" or "", and the import check allows text,
+  so a hand-edited "false" turned the switch on.
+  Built: `switchOn` in `src/calculators/Settings.ts` reads empty, "false",
+  "off", "no" and "0" (in any case) as off and other text as on.
+  `migrateSettings` uses it for each switch (an income's "Adjust for
+  inflation", and a version 1 life event's "At retirement"), so imports,
+  restores and saved scenarios all read switches the same way.
 
 ## Open questions
 
