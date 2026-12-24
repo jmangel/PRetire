@@ -219,8 +219,8 @@ library's filters handle that better. Mocked in the Compare grid view.
 ### D. Manage tags (built)
 
 Rename a dimension or value everywhere it's used (e.g. "SB" to "Santa
-Barbara"), merge two values, and remove ones no scenario uses. Deferred until
-there are enough tags for it to matter.
+Barbara"), merge two values, and remove one from every scenario that has
+it.
 
 - Renaming or merging a tag counts as a tag edit on each scenario that has
   it, so it updates that scenario's tag save time (see the first follow-up
