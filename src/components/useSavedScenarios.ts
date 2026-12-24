@@ -23,6 +23,7 @@ import {
   hasTagOf,
   hasTags,
   sameDimensionTags,
+  scenarioCount,
   tagChangeProblem,
   tagMergeTarget,
   tagVocabulary,
@@ -53,13 +54,12 @@ const describeRestore = (
   fileName: string,
   leftOut: number
 ) => {
-  const scenarios = (n: number) => `${n} scenario${n === 1 ? '' : 's'}`;
   const parts = [
-    added > 0 && `added ${scenarios(added)}`,
-    updated > 0 && `updated ${scenarios(updated)} with newer copies`,
-    keptNewer > 0 && `kept ${scenarios(keptNewer)} saved here because ${keptNewer === 1 ? 'it was' : 'they were'} newer than the backup`,
+    added > 0 && `added ${scenarioCount(added)}`,
+    updated > 0 && `updated ${scenarioCount(updated)} with newer copies`,
+    keptNewer > 0 && `kept ${scenarioCount(keptNewer)} saved here because ${keptNewer === 1 ? 'it was' : 'they were'} newer than the backup`,
     renamed > 0 && `added "(restored)" to ${renamed === 1 ? 'one name' : `${renamed} names`} another scenario already had`,
-    leftOut > 0 && `left out ${scenarios(leftOut)} that ${leftOut === 1 ? "isn't" : "aren't"} valid`,
+    leftOut > 0 && `left out ${scenarioCount(leftOut)} that ${leftOut === 1 ? "isn't" : "aren't"} valid`,
   ].filter(Boolean);
   if (parts.length > 0) return `From ${fileName}: ${parts.join('; ')}.`;
   return unchanged > 0

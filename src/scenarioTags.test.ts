@@ -23,6 +23,7 @@ import {
   tagMergeTarget,
   dimensionAfter,
   filtersAfter,
+  valueOf,
 } from './scenarioTags';
 
 const tags = (dimensions: Record<string, string>, labels: string[] = []): ScenarioTags => ({ dimensions, labels });
@@ -345,5 +346,19 @@ describe('filters and choices after a tag change', () => {
     expect(dimensionAfter('Location', { kind: 'renameDimension', from: 'Location', to: 'City' })).toBe('City');
     expect(dimensionAfter('Household', { kind: 'renameDimension', from: 'Location', to: 'City' })).toBe('Household');
     expect(dimensionAfter('location', { kind: 'renameDimension', from: 'Loc', to: 'Location' })).toBe('Location');
+  });
+});
+
+describe('dimension names that every object has', () => {
+  test('"constructor" works as a dimension name', () => {
+    const renamed = applyTagChange(tags({ Location: 'SB' }), { kind: 'renameDimension', from: 'Location', to: 'constructor' });
+    expect(withSharedSpelling([{ tags: renamed }])).toEqual([{ tags: tags({ constructor: 'SB' }) }]);
+    expect(valueOf(tags({}), 'constructor')).toBe(NO_VALUE);
+    expect(valueOf(renamed, 'constructor')).toBe('SB');
+  });
+
+  test('"__proto__" is refused as a name, and dropped when stored', () => {
+    expect(tagChangeProblem(scenarios, { kind: 'renameDimension', from: 'Location', to: '__proto__' })).toBe('"__proto__" can\'t be a name.');
+    expect(cleanTags(JSON.parse('{"dimensions":{"__proto__":"x","Household":"Single"},"labels":[]}'))).toEqual(tags({ Household: 'Single' }));
   });
 });

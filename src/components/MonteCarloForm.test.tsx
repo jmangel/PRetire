@@ -1921,6 +1921,40 @@ describe('MonteCarloForm scenario library', () => {
       expect(b.tagsSavedAt > b.savedAt).toBe(true);
     });
 
+    test('asks again when only the count, or only the merge, changed in storage', () => {
+      sample();
+      renderForm();
+      openManage();
+      const storeWithoutEvent = (change: (list: any[]) => any[]) =>
+        window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: change(stored()) }));
+      const refused = 'Another tab changed these tags. The list now shows them; check it and try again.';
+
+      // Count only: another scenario now has "favorite" too.
+      storeWithoutEvent((list) => list.map((s, i) => (i === 1 ? { ...s, tags: { ...s.tags, labels: ['favorite'] } } : s)));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove "favorite"' }));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove' }));
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent(refused);
+      expect(stored().filter((s: any) => s.tags?.labels.includes('favorite'))).toHaveLength(2);
+
+      // Merge only: another scenario now has "Location: Porto".
+      storeWithoutEvent((list) => list.map((s, i) => (i === 1 ? { ...s, tags: { ...s.tags, dimensions: { Location: 'Porto' } } } : s)));
+      renameTo('Location: Lisbon', 'Porto');
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent(refused);
+      expect(tagsOf('Lisbon idea').dimensions.Location).toBe('Lisbon');
+    });
+
+    test('says why at the top when the tag is gone from storage', () => {
+      sample();
+      renderForm();
+      openManage();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove "idea"' }));
+      const list = stored().map((s: any) => (s.name === 'Lisbon idea' ? { ...s, tags: { ...s.tags, labels: [] } } : s));
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: list }));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove' }));
+      expect(within(dialog()).queryByRole('button', { name: 'Remove "idea"' })).toBeNull();
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent('Another tab changed these tags.');
+    });
+
     test('an open question shows the count as it is now', () => {
       sample();
       renderForm();

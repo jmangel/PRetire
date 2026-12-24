@@ -29,7 +29,8 @@ type TagItem = {
 /**
  * Rename or remove a dimension, a value or a label on every scenario that
  * has it. A rename to a tag that's already used merges the two, and that,
- * like a remove, asks first. There's no undo: a backup is the way back.
+ * like a remove, asks first. There's no undo, and restoring a backup
+ * doesn't bring old tags back: a restore keeps the newer tags.
  */
 const ManageTagsDialog = ({ scenarios, onChange, onClose }: {
   scenarios: TagScenario[];
@@ -198,6 +199,10 @@ const ManageTagsDialog = ({ scenarios, onChange, onClose }: {
   };
 
   const empty = items.length === 0 && labels.length === 0;
+  // An error about a tag the list no longer has (another tab changed it)
+  // shows at the top, as its row is gone.
+  const keys = [...items.flatMap(({ item, values }) => [item.key, ...(values ?? []).map((v) => v.key)]), ...labels.map((l) => l.key)];
+  const orphanError = error && !keys.includes(error.key) ? error.text : null;
   return (
     <Modal show onHide={onClose} aria-labelledby="manage-tags-title" scrollable>
       <Modal.Header closeButton>
@@ -205,13 +210,15 @@ const ManageTagsDialog = ({ scenarios, onChange, onClose }: {
       </Modal.Header>
       <Modal.Body>
         {message && <Alert variant="success" className="py-2 small" role="status">{message}</Alert>}
+        {orphanError && <Alert variant="danger" className="py-2 small" role="alert">{orphanError}</Alert>}
         {empty ? (
           <div className="text-muted">No tags yet. Add them with "Save as new…" or "Edit tags".</div>
         ) : (
           <>
             <p className="small text-muted mb-2">
               A change applies to every scenario that has the tag. Renaming a tag to one that's already used
-              merges them. There's no undo; export a backup first if you want a way back.
+              merges them. There's no undo, and restoring a backup won't bring the old tags back (a restore keeps the
+              newer tags).
             </p>
             {items.length > 0 && (
               <ul className="list-unstyled mb-2" aria-label="Dimensions">

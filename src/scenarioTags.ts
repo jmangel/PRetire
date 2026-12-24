@@ -19,6 +19,11 @@ const sameText = (a: string, b: string) => a.localeCompare(b, undefined, { sensi
 const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
 // "(none)" can't be a value: filters and groups would mix it up with having no value.
 const isNoValue = (value: string) => sameText(value.trim(), NO_VALUE);
+// Dimensions are keys of a plain object, so a name like "constructor" must
+// be looked up as the object's own key, not one every object inherits. And
+// "__proto__" can't be a key at all.
+const has = (record: Record<string, string>, key: string) => Object.prototype.hasOwnProperty.call(record, key);
+const isReservedName = (name: string) => name.trim() === '__proto__';
 
 /** Tags as stored, or undefined if `value` isn't a usable set of tags. */
 export const cleanTags = (value: unknown): ScenarioTags | undefined => {
@@ -27,7 +32,7 @@ export const cleanTags = (value: unknown): ScenarioTags | undefined => {
   const cleaned = emptyTags();
   if (dimensions && typeof dimensions === 'object') {
     Object.entries(dimensions).forEach(([dimension, tagValue]) => {
-      if (typeof tagValue === 'string' && dimension.trim() && tagValue.trim() && !isNoValue(tagValue)) {
+      if (typeof tagValue === 'string' && dimension.trim() && !isReservedName(dimension) && tagValue.trim() && !isNoValue(tagValue)) {
         cleaned.dimensions[dimension.trim()] = tagValue.trim();
       }
     });
@@ -67,7 +72,7 @@ export const withSharedSpelling = <T extends { tags?: ScenarioTags }>(scenarios:
         dimension = { name, values: [] };
         dimensions.push(dimension);
       }
-      if (tags.dimensions[dimension.name] === undefined) {
+      if (!has(tags.dimensions, dimension.name)) {
         tags.dimensions[dimension.name] = spelling(dimension.values, value);
       }
     });
@@ -169,7 +174,7 @@ export const removeLabel = (tags: ScenarioTags, label: string): ScenarioTags => 
 
 /** The value a scenario has for a dimension, or NO_VALUE. */
 export const valueOf = (tags: ScenarioTags | undefined, dimension: string) =>
-  tags?.dimensions[dimension] ?? NO_VALUE;
+  (tags && has(tags.dimensions, dimension) ? tags.dimensions[dimension] : NO_VALUE);
 
 /** Whether two scenarios have the same dimension tags. Labels don't count. */
 export const sameDimensionTags = (a: ScenarioTags | undefined, b: ScenarioTags | undefined) => {
@@ -424,6 +429,7 @@ export const tagChangeProblem = (
   }
   // A colon starts a value, so a dimension or label can't have one.
   if (to.includes(':')) return "A name can't have a colon.";
+  if (change.kind === 'renameDimension' && isReservedName(to)) return `"${to}" can't be a name.`;
   if (change.kind !== 'renameDimension') return null;
   const both = scenarios.filter(({ tags }) => {
     if (!tags || sameText(change.from, to)) return false;
