@@ -366,6 +366,23 @@ describe('MonteCarloForm settings export and import', () => {
     );
   });
 
+  test('an inflation switch saved as the text "false" imports as off', async () => {
+    const readExport = captureExport();
+    const { form, all } = renderForm();
+    fireEvent.click(screen.getByText('Add job'));
+    await waitFor(() => expect(all('adjustForInflation')).toHaveLength(2));
+    fireEvent.click(screen.getByText('Export settings'));
+    const settings = await readExport();
+
+    importSettings(form, {
+      ...settings,
+      jobs: [{ ...settings.jobs[0], adjustForInflation: 'false' }, { ...settings.jobs[1], adjustForInflation: 'on' }],
+    });
+    await waitFor(() =>
+      expect(all('adjustForInflation').map((input) => input.checked)).toEqual([false, true])
+    );
+  });
+
   test('when each income ends survives exporting and importing', async () => {
     const readExport = captureExport();
     const { form, all } = renderForm();

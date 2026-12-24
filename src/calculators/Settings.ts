@@ -142,10 +142,35 @@ export const hasKnownSettingsVersion = (settings: object) => {
 };
 
 /**
+ * Whether a switch's saved value means on. Switches are saved as true or
+ * false, but some files have text: older ones "on" or "", and a hand-edited
+ * one may have "false". Text means off when it is empty, "false", "off",
+ * "no" or "0" (in any case); other text means on, as it did before.
+ */
+export const switchOn = (value: unknown): boolean => {
+  if (typeof value !== 'string') return Boolean(value);
+  return !['', 'false', 'off', 'no', '0'].includes(value.trim().toLowerCase());
+};
+
+/** The settings with each switch saved as true or false. */
+const withSwitches = <S extends SavedSettings>(settings: S): S => ({
+  ...settings,
+  jobs: settings.jobs.map((job) =>
+    job.adjustForInflation === undefined ? job : { ...job, adjustForInflation: switchOn(job.adjustForInflation) }
+  ),
+  life_events: settings.life_events.map((event) =>
+    'atRetirement' in event && event.atRetirement !== undefined
+      ? { ...event, atRetirement: switchOn(event.atRetirement) }
+      : event
+  ),
+});
+
+/**
  * Brings a settings file saved by an earlier version up to date, so it gives
  * the same results it did then.
  */
-export const migrateSettings = (imported: SavedSettings): MonteCarloSettings => {
+export const migrateSettings = (saved: SavedSettings): MonteCarloSettings => {
+  const imported = withSwitches(saved);
   if (imported.version === SETTINGS_VERSION) return withMilestones(imported);
   // The types allow no other version, but a file can hold anything. Files
   // are checked with hasKnownSettingsVersion before they get here.
