@@ -10,6 +10,7 @@ import {
   TagFilters,
   TagVocabulary,
   dimensionAfter,
+  spellingIn,
   emptyFilters,
   filtersAfter,
   filtersInUse,
@@ -107,14 +108,18 @@ const ScenarioLibrary = ({ scenarios, resultOf, vocabulary, selectedId, onLoad, 
   ];
 
   // Filters and groupings for dimensions or values that no longer exist (a
-  // tag was edited away, or another tab changed things) are ignored.
+  // tag was edited away, or another tab changed things) are ignored. A
+  // value spelled another way (case aside), as a merge can leave it, takes
+  // the spelling the tags have now.
+  const known = (values: string[], picked: string[]) =>
+    picked.map((v) => spellingIn(values, v)).filter((v, i, all): v is string => v !== undefined && all.indexOf(v) === i);
   const activeFilters: TagFilters = {
     dimensions: Object.fromEntries(
       Object.entries(filters.dimensions)
         .filter(([dimension]) => dimensionNames.includes(dimension))
-        .map(([dimension, values]) => [dimension, values.filter((v) => filterValues(dimension).includes(v))])
+        .map(([dimension, values]) => [dimension, known(filterValues(dimension), values)])
     ),
-    labels: filters.labels.filter((label) => vocabulary.labels.includes(label)),
+    labels: known(vocabulary.labels, filters.labels),
   };
   const levels = groupBy.filter((d, i) => d && dimensionNames.includes(d) && groupBy.indexOf(d) === i);
 

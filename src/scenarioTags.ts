@@ -496,6 +496,13 @@ export const describeTagChange = (change: TagChange, count: number, merged: bool
 };
 
 
+/**
+ * The spelling `known` has for `text` (case aside), or undefined. Tags are
+ * spelled one way across scenarios, but a filter picked before a merge can
+ * hold the other spelling.
+ */
+export const spellingIn = (known: string[], text: string) => known.find((k) => sameText(k, text));
+
 /** A dimension's name after the change: the new name if it was renamed, or the same name. */
 export const dimensionAfter = (name: string, change: TagChange): string =>
   change.kind === 'renameDimension' && (sameText(name, change.from) || sameText(name, change.to)) ? change.to : name;

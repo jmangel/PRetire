@@ -1857,6 +1857,21 @@ describe('MonteCarloForm scenario library', () => {
       expect(within(library()).getByText('City: ATX', { selector: 'div' })).toBeInTheDocument();
     });
 
+    test('a filter keeps its value when a merge respells it', () => {
+      seed([['A', { Location: 'Austin' }], ['B', { Loc: 'austin' }], ['C', { Loc: 'Lisbon' }]]);
+      renderForm();
+      openLibrary();
+      toggleFilter('Loc', 'austin');
+      expect(shownNames()).toEqual(['B']);
+      fireEvent.click(within(library()).getByRole('button', { name: 'Manage tags' }));
+      renameTo('Loc', 'Location');
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Merge' }));
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Done' }));
+      expect(tagsOf('B').dimensions).toEqual({ Location: 'Austin' });
+      expect(shownNames()).toEqual(['A', 'B']);
+      expect(within(library()).getByRole('button', { name: 'Filter by Location: Austin' })).toBeInTheDocument();
+    });
+
     test('the compare grid keeps renamed dimensions picked', () => {
       seed([
         ['A', { Household: 'Single', Location: 'Austin', Age: '60' }],
