@@ -12,7 +12,21 @@ import {
   toBackup,
   STORAGE_KEY,
 } from '../savedScenarios';
-import { ScenarioTags, emptyTags, hasTags, sameDimensionTags, tagVocabulary, withSharedSpelling } from '../scenarioTags';
+import {
+  ScenarioTags,
+  TagChange,
+  applyTagChange,
+  describeTagChange,
+  emptyTags,
+  hasTagOf,
+  hasTags,
+  sameDimensionTags,
+  tagChangeProblem,
+  tagMergeTarget,
+  tagVocabulary,
+  trimmedChange,
+  withSharedSpelling,
+} from '../scenarioTags';
 import { ScenarioDialogMode, TagTwin } from './ScenarioTagsDialog';
 import { ResultSummary } from '../resultSummary';
 
@@ -345,6 +359,36 @@ export const useSavedScenarios = <Settings,>(
     else tell(`Saved the tags for "${scenario.name}".`);
   };
 
+  /**
+   * Renames or removes a tag on every scenario that has it, as a tag edit
+   * on each: they get a new tag time, and their settings time stays. It's
+   * applied to what's stored now, so it covers what another tab saved.
+   * Returns what it did, or why it couldn't.
+   */
+  const changeTag = (requested: TagChange): { message: string } | { error: string } => {
+    const change = trimmedChange(requested);
+    const current = loadScenarios(isSettings);
+    const problem = tagChangeProblem(current.scenarios, change);
+    if (problem) return { error: problem };
+    const merged = !!tagMergeTarget(current.scenarios, change);
+    const count = current.scenarios.filter((scenario) => hasTagOf(scenario.tags, change)).length;
+    const tagsTime = new Date().toISOString();
+    const scenarios = current.scenarios.map((scenario) => {
+      const tags = scenario.tags && applyTagChange(scenario.tags, change);
+      if (!tags || tags === scenario.tags) return scenario;
+      const { tags: _old, ...rest } = scenario;
+      return hasTags(tags) ? { ...rest, tags, tagsSavedAt: tagsTime } : { ...rest, tagsSavedAt: tagsTime };
+    });
+    // The change gave every scenario with the tag the new spelling, so it
+    // wins over the spelling stored before (unlike other changes; see update).
+    const next = { ...current, scenarios: withSharedSpelling(scenarios) };
+    if (!storeScenarios(next)) return { error: STORAGE_REFUSED };
+    setSaved(next);
+    const message = describeTagChange(change, count, merged);
+    tell(message);
+    return { message };
+  };
+
   // Deleting leaves the form as it is, so the settings aren't lost if the
   // user wants to save them again.
   const remove = () => {
@@ -422,6 +466,7 @@ export const useSavedScenarios = <Settings,>(
     save,
     saveAs,
     setTags,
+    changeTag,
     rename,
     remove,
     exportAll,

@@ -15,6 +15,14 @@ import {
   sameDimensionTags,
   suggestTags,
   tagVocabulary,
+  TagChange,
+  applyTagChange,
+  describeTagChange,
+  tagChangeProblem,
+  tagCounts,
+  tagMergeTarget,
+  dimensionAfter,
+  filtersAfter,
 } from './scenarioTags';
 
 const tags = (dimensions: Record<string, string>, labels: string[] = []): ScenarioTags => ({ dimensions, labels });
@@ -208,5 +216,134 @@ describe('withSharedSpelling', () => {
   test('keeps one value when a scenario has the same dimension in two cases', () => {
     expect(withSharedSpelling([{ tags: tags({ Household: 'Married', household: 'Single' }) }]))
       .toEqual([{ tags: tags({ Household: 'Married' }) }]);
+  });
+});
+
+describe('managing tags across scenarios', () => {
+  const apply = (change: TagChange) => scenarios.map((s) => (s.tags ? applyTagChange(s.tags, change) : undefined));
+
+  test('counts the scenarios with each dimension, value and label', () => {
+    expect(tagCounts(scenarios)).toEqual({
+      dimensions: [
+        { name: 'Household', count: 3, values: [{ value: 'Married', count: 1 }, { value: 'Single', count: 2 }] },
+        { name: 'Location', count: 4, values: [{ value: 'Austin', count: 2 }, { value: 'Lisbon', count: 1 }, { value: 'Santa Barbara', count: 1 }] },
+      ],
+      labels: [{ label: 'favorite', count: 1 }, { label: 'idea', count: 1 }],
+    });
+  });
+
+  test('renames a value where it is used, keeping the dimension in place', () => {
+    const [sb, married] = apply({ kind: 'renameValue', dimension: 'Location', from: 'Santa Barbara', to: 'SB' });
+    expect(Object.entries(sb!.dimensions)).toEqual([['Household', 'Single'], ['Location', 'SB']]);
+    // A scenario without the tag comes back as the same object.
+    expect(married).toBe(scenarios[1].tags);
+  });
+
+  test('a merge gives the spelling the user typed to the tag it merges into', () => {
+    const austin = tags({ Location: 'Austin' }, ['Favorite']);
+    expect(applyTagChange(austin, { kind: 'renameValue', dimension: 'Location', from: 'Santa Barbara', to: 'austin' }))
+      .toEqual(tags({ Location: 'austin' }, ['Favorite']));
+    expect(applyTagChange(austin, { kind: 'renameLabel', from: 'idea', to: 'favorite' }).labels).toEqual(['favorite']);
+    expect(applyTagChange(tags({ location: 'Austin' }), { kind: 'renameDimension', from: 'Loc', to: 'Location' }))
+      .toEqual(tags({ Location: 'Austin' }));
+    // Nothing to change: the same object.
+    expect(applyTagChange(austin, { kind: 'renameValue', dimension: 'Location', from: 'SB', to: 'Austin' })).toBe(austin);
+  });
+
+  test('a value renamed to one already used merges them', () => {
+    const change: TagChange = { kind: 'renameValue', dimension: 'Location', from: 'Santa Barbara', to: 'austin' };
+    expect(tagMergeTarget(scenarios, change)).toEqual({ text: 'Location: Austin', count: 2 });
+    expect(tagMergeTarget(scenarios, { ...change, to: 'santa barbara' })).toBeNull();
+    expect(tagMergeTarget(scenarios, { ...change, to: 'Goleta' })).toBeNull();
+  });
+
+  test('renames and merges labels without doubling one', () => {
+    const both = tags({}, ['idea', 'favorite']);
+    expect(applyTagChange(both, { kind: 'renameLabel', from: 'idea', to: 'Favorite' }).labels).toEqual(['Favorite']);
+    expect(applyTagChange(both, { kind: 'renameLabel', from: 'idea', to: 'maybe' }).labels).toEqual(['maybe', 'favorite']);
+  });
+
+  test('renames a dimension in place, and a case-only rename changes the spelling', () => {
+    const [sb] = apply({ kind: 'renameDimension', from: 'Location', to: 'City' });
+    expect(Object.entries(sb!.dimensions)).toEqual([['Household', 'Single'], ['City', 'Santa Barbara']]);
+    const [lower] = apply({ kind: 'renameDimension', from: 'Location', to: 'location' });
+    expect(Object.keys(lower!.dimensions)).toEqual(['Household', 'location']);
+  });
+
+  test('refuses a dimension merge when a scenario has a value for both, and names it', () => {
+    const merge: TagChange = { kind: 'renameDimension', from: 'Location', to: 'household' };
+    expect(tagChangeProblem(scenarios, merge)).toBe(
+      'Can\'t merge "Location" into "household": these scenarios have a value for both: "SB single", "Austin married", "Austin single". Remove one of the values from them first.'
+    );
+    const loc = [
+      { name: 'A', tags: tags({ Loc: 'SB' }) },
+      { name: 'B', tags: tags({ Location: 'Austin' }) },
+      { name: 'C', tags: tags({ Loc: 'Goleta', Location: 'Goleta' }) },
+    ];
+    expect(tagChangeProblem(loc, { kind: 'renameDimension', from: 'Loc', to: 'Location' })).toBe(
+      'Can\'t merge "Loc" into "Location": this scenario has a value for both: "C". Remove one of the values from it first.'
+    );
+    expect(tagChangeProblem(loc.slice(0, 2), { kind: 'renameDimension', from: 'Loc', to: 'Location' })).toBeNull();
+    expect(tagMergeTarget(loc, { kind: 'renameDimension', from: 'Loc', to: 'location' })).toEqual({ text: 'Location', count: 2 });
+    expect(applyTagChange(loc[0].tags, { kind: 'renameDimension', from: 'Loc', to: 'Location' })).toEqual(tags({ Location: 'SB' }));
+  });
+
+  test('refuses an empty name, a colon in a name, and "(none)" as a value', () => {
+    expect(tagChangeProblem(scenarios, { kind: 'renameLabel', from: 'idea', to: '  ' })).toBe('Type a new name.');
+    expect(tagChangeProblem(scenarios, { kind: 'renameLabel', from: 'idea', to: 'a: b' })).toBe("A name can't have a colon.");
+    expect(tagChangeProblem(scenarios, { kind: 'renameDimension', from: 'Location', to: 'Where: city' })).toBe("A name can't have a colon.");
+    expect(tagChangeProblem(scenarios, { kind: 'renameValue', dimension: 'Location', from: 'Austin', to: NO_VALUE })).toBe('"(none)" can\'t be a value.');
+    expect(tagChangeProblem(scenarios, { kind: 'renameValue', dimension: 'Location', from: 'Austin', to: 'Austin: TX' })).toBeNull();
+    expect(tagChangeProblem(scenarios, { kind: 'removeDimension', dimension: 'Location' })).toBeNull();
+  });
+
+  test('removes a value, a label or a dimension', () => {
+    expect(apply({ kind: 'removeValue', dimension: 'Location', value: 'Austin' }).map((t) => t?.dimensions)).toEqual([
+      { Household: 'Single', Location: 'Santa Barbara' }, { Household: 'Married' }, { Household: 'Single' }, undefined, { Location: 'Lisbon' },
+    ]);
+    expect(apply({ kind: 'removeLabel', label: 'Favorite' })[0]!.labels).toEqual([]);
+    expect(apply({ kind: 'removeDimension', dimension: 'Household' }).map((t) => t && Object.keys(t.dimensions))).toEqual([
+      ['Location'], ['Location'], ['Location'], undefined, ['Location'],
+    ]);
+  });
+
+  test('describes what changed', () => {
+    expect(describeTagChange({ kind: 'renameValue', dimension: 'Location', from: 'SB', to: 'Santa Barbara' }, 1, false))
+      .toBe('Renamed "Location: SB" to "Location: Santa Barbara" on 1 scenario.');
+    expect(describeTagChange({ kind: 'renameLabel', from: 'idea', to: 'favorite' }, 2, true))
+      .toBe('Merged "idea" into "favorite" on 2 scenarios.');
+    expect(describeTagChange({ kind: 'removeDimension', dimension: 'Location' }, 3, false))
+      .toBe('Removed "Location" from 3 scenarios.');
+  });
+});
+
+describe('filters and choices after a tag change', () => {
+  const filters = { dimensions: { Location: ['SB', 'Austin', NO_VALUE], Household: ['Single'] }, labels: ['idea', 'favorite'] };
+
+  test('a renamed or merged value stays picked', () => {
+    expect(filtersAfter(filters, { kind: 'renameValue', dimension: 'Location', from: 'SB', to: 'Santa Barbara' }).dimensions.Location)
+      .toEqual(['Santa Barbara', 'Austin', NO_VALUE]);
+    expect(filtersAfter(filters, { kind: 'renameValue', dimension: 'Location', from: 'SB', to: 'austin' }).dimensions.Location)
+      .toEqual(['austin', NO_VALUE]);
+  });
+
+  test('a renamed dimension keeps its picked values, and a merged one joins them', () => {
+    expect(filtersAfter(filters, { kind: 'renameDimension', from: 'Location', to: 'City' }).dimensions)
+      .toEqual({ City: ['SB', 'Austin', NO_VALUE], Household: ['Single'] });
+    expect(filtersAfter({ dimensions: { Loc: ['SB'], Location: ['Austin'] }, labels: [] }, { kind: 'renameDimension', from: 'Loc', to: 'Location' }).dimensions)
+      .toEqual({ Location: ['SB', 'Austin'] });
+  });
+
+  test('removed tags are no longer picked, and labels follow too', () => {
+    expect(filtersAfter(filters, { kind: 'removeDimension', dimension: 'Location' }).dimensions).toEqual({ Household: ['Single'] });
+    expect(filtersAfter(filters, { kind: 'removeValue', dimension: 'Location', value: 'SB' }).dimensions.Location).toEqual(['Austin', NO_VALUE]);
+    expect(filtersAfter(filters, { kind: 'renameLabel', from: 'idea', to: 'Favorite' }).labels).toEqual(['Favorite']);
+    expect(filtersAfter(filters, { kind: 'removeLabel', label: 'idea' }).labels).toEqual(['favorite']);
+  });
+
+  test('a picked dimension follows its rename', () => {
+    expect(dimensionAfter('Location', { kind: 'renameDimension', from: 'Location', to: 'City' })).toBe('City');
+    expect(dimensionAfter('Household', { kind: 'renameDimension', from: 'Location', to: 'City' })).toBe('Household');
+    expect(dimensionAfter('location', { kind: 'renameDimension', from: 'Loc', to: 'Location' })).toBe('Location');
   });
 });
