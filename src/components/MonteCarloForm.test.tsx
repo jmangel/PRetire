@@ -1857,6 +1857,28 @@ describe('MonteCarloForm scenario library', () => {
       expect(within(library()).getByText('City: ATX', { selector: 'div' })).toBeInTheDocument();
     });
 
+    test('typing again closes an open Merge question', () => {
+      sample();
+      renderForm();
+      openManage();
+      renameTo('Location: Lisbon', 'austin');
+      expect(within(dialog()).getByRole('button', { name: 'Merge' })).toBeInTheDocument();
+      fireEvent.change(within(dialog()).getByLabelText('New name for "Location: Lisbon"'), { target: { value: 'Porto' } });
+      expect(within(dialog()).queryByRole('button', { name: 'Merge' })).toBeNull();
+    });
+
+    test('a label filter keeps its value when another tab respells it', () => {
+      sample();
+      renderForm();
+      openLibrary();
+      toggleFilter('Tag', 'idea');
+      expect(shownNames()).toEqual(['Lisbon idea']);
+      const list = stored().map((s: any) => (s.name === 'Lisbon idea' ? { ...s, tags: { ...s.tags, labels: ['Idea'] } } : s));
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: list }));
+      fireEvent(window, new StorageEvent('storage', { key: 'pretire.savedScenarios.v1' }));
+      expect(shownNames()).toEqual(['Lisbon idea']);
+    });
+
     test('a filter keeps its value when a merge respells it', () => {
       seed([['A', { Location: 'Austin' }], ['B', { Loc: 'austin' }], ['C', { Loc: 'Lisbon' }]]);
       renderForm();
