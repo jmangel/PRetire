@@ -274,8 +274,9 @@ names a tag that is gone is ignored, so nothing breaks, but the choice is
 lost.) The message under the scenario bar says what changed: `Renamed
 "SB" to "Santa Barbara" on 1 scenario.`
 
-**No undo.** The dialog asks before a merge or a remove. A backup is the
-way back.
+**No undo.** The dialog asks before a merge or a remove. A backup restore
+is not a way back either: a change gives the tags a new time, and a
+restore keeps the newer tags. The dialog says so.
 
 **Out of scope:** turning a label into a dimension value, or the opposite.
 
