@@ -753,6 +753,7 @@ const MonteCarloForm = ({
               if (fromId) savedScenarios.select(fromId);
               savedScenarios.openSaveAsWith(start);
             }}
+            onChangeTag={savedScenarios.changeTag}
           />
         </div>
       )}
