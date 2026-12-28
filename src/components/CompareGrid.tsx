@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Badge, Button, Form } from 'react-bootstrap';
-import { NO_VALUE, ScenarioTags, TagChange, TagFilters, TagVocabulary, addTag, dimensionAfter, emptyTags, valueOf } from '../scenarioTags';
+import { NO_VALUE, ScenarioTags, TagChange, TagFilters, TagVocabulary, addTag, dimensionAfter, emptyTags, spellingIn, valueOf } from '../scenarioTags';
 import { wholePercent } from '../resultSummary';
 
 /** A scenario as the grid shows it. */
@@ -57,7 +57,11 @@ const CompareGrid = ({ scenarios, vocabulary, filters, lastTagChange, onLoad, on
 }) => {
   const names = vocabulary.dimensions.map((d) => d.name);
   // What the user picked; undefined until they do. Columns can be '' for none.
-  const [picked, setPicked] = useState<{ rows?: string; columns?: string; split?: string }>({});
+  const [chosen, setChosen] = useState<{ rows?: string; columns?: string; split?: string }>({});
+  // A picked dimension spelled another way (case aside), as another tab's
+  // rename can leave it, takes the spelling the tags have now.
+  const spelled = (name?: string) => (name ? spellingIn(names, name) ?? name : name);
+  const picked = { rows: spelled(chosen.rows), columns: spelled(chosen.columns), split: spelled(chosen.split) };
   // The cell whose list of scenarios is open, by its place in the grid.
   const [openCell, setOpenCell] = useState<string | null>(null);
   // The empty cell a new scenario is being created for.
@@ -68,7 +72,7 @@ const CompareGrid = ({ scenarios, vocabulary, filters, lastTagChange, onLoad, on
     if (!lastTagChange) return;
     const { change } = lastTagChange;
     const after = (name?: string) => (name ? dimensionAfter(name, change) : name);
-    setPicked((current) => ({ rows: after(current.rows), columns: after(current.columns), split: after(current.split) }));
+    setChosen((current) => ({ rows: after(current.rows), columns: after(current.columns), split: after(current.split) }));
     setOpenCell(null);
     setCreating(null);
   }, [lastTagChange]);
@@ -83,7 +87,7 @@ const CompareGrid = ({ scenarios, vocabulary, filters, lastTagChange, onLoad, on
   // Keeps the split unless the new rows or columns take its dimension.
   const pick = (next: { rows: string; columns: string }) => {
     setCreating(null);
-    setPicked({ ...next, split: picked.split === next.rows || picked.split === next.columns ? undefined : picked.split });
+    setChosen({ ...next, split: picked.split === next.rows || picked.split === next.columns ? undefined : picked.split });
   };
 
   if (!rows) {
@@ -316,7 +320,7 @@ const CompareGrid = ({ scenarios, vocabulary, filters, lastTagChange, onLoad, on
               value={split}
               onChange={(event) => {
                 setCreating(null);
-                setPicked({ rows, columns, split: event.target.value || undefined });
+                setChosen({ rows, columns, split: event.target.value || undefined });
               }}
             >
               <option value="">Nothing</option>

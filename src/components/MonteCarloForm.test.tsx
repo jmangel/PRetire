@@ -1915,6 +1915,41 @@ describe('MonteCarloForm scenario library', () => {
       expect([choice('Rows'), choice('Columns'), choice('Split by')]).toEqual(['Zone', 'Age', 'Xhousehold']);
     });
 
+    test("choices stay picked when another tab changes a dimension's case", () => {
+      seed([
+        ['A', { Household: 'Single', Location: 'Austin', Age: '60' }],
+        ['B', { Household: 'Married', Location: 'Lisbon', Age: '65' }],
+      ]);
+      renderForm();
+      openLibrary();
+      toggleFilter('Location', 'Austin');
+      fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'Location' } });
+      fireEvent.change(screen.getByLabelText('then'), { target: { value: 'Household' } });
+      fireEvent.click(within(library()).getByRole('button', { name: 'Compare' }));
+      fireEvent.change(within(library()).getByLabelText('Rows'), { target: { value: 'Location' } });
+      fireEvent.change(within(library()).getByLabelText('Columns'), { target: { value: 'Household' } });
+      fireEvent.change(within(library()).getByLabelText('Split by'), { target: { value: 'Age' } });
+
+      // Another tab renames "Location" to "location", "Household" to "HOUSEHOLD" and "Age" to "AGE".
+      const respelled = stored().map((s: any) => {
+        const { Location, Household, Age } = s.tags.dimensions;
+        return { ...s, tags: { ...s.tags, dimensions: { location: Location, HOUSEHOLD: Household, AGE: Age } } };
+      });
+      window.localStorage.setItem('pretire.savedScenarios.v1', JSON.stringify({ scenarios: respelled }));
+      fireEvent(window, new StorageEvent('storage', { key: 'pretire.savedScenarios.v1' }));
+
+      expect(['Rows', 'Columns', 'Split by'].map((label) => (within(library()).getByLabelText(label) as HTMLSelectElement).value))
+        .toEqual(['location', 'HOUSEHOLD', 'AGE']);
+      fireEvent.click(within(library()).getByRole('button', { name: 'List' }));
+      expect(shownNames()).toEqual(['A']);
+      expect(within(library()).getByRole('button', { name: 'Filter by location: Austin' })).toBeInTheDocument();
+      expect([screen.getByLabelText('Group by'), screen.getByLabelText('then')].map((el) => (el as HTMLSelectElement).value))
+        .toEqual(['location', 'HOUSEHOLD']);
+      // The chip still turns the filter off.
+      toggleFilter('location', 'Austin');
+      expect(shownNames()).toEqual(['A', 'B']);
+    });
+
     test("a change applies to what's stored, and asks again if another tab changed the tags", () => {
       sample();
       renderForm();
