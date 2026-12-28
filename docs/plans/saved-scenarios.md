@@ -359,6 +359,14 @@ changes can be made in a row, and shows what the last one did.
   `migrateSettings` uses it for each switch (an income's "Adjust for
   inflation", and a version 1 life event's "At retirement"), so imports,
   restores and saved scenarios all read switches the same way.
+- **Choices follow a dimension's new case.** Tags are spelled one way,
+  but a filter, a Group by level or a grid choice keeps the spelling it was
+  picked with. When another tab renamed a dimension by case only
+  ("Location" to "location"), this tab dropped those choices.
+  Built: the library and the grid match each picked dimension to the
+  spelling the tags have now, case aside (`spellingIn`), as they already
+  did for values. A filter chip replaces its picked values in any spelling,
+  so it still turns the filter off.
 
 ## Open questions
 
